@@ -1,4 +1,3 @@
-import type { CSSProperties } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import {
   SidebarProvider,
@@ -22,15 +21,16 @@ import {
   TrendingUpIcon,
   UserIcon,
 } from 'lucide-react';
+import type { CSSProperties } from 'react';
 import { useEffect } from 'react';
 import { TradeSourceProvider, useTradeSourceView, type TradeSourceView } from '@/lib/tradeSource';
 
 const navItems = [
-  { path: '/', label: '交易看板', icon: LayoutDashboardIcon },
-  { path: '/trades', label: '交易记录', icon: ListIcon },
-  { path: '/analysis', label: '复盘分析', icon: BarChart3Icon },
-  { path: '/position-sizing', label: '仓位计算', icon: CalculatorIcon },
-  { path: '/settings', label: '设置', icon: SettingsIcon },
+  { path: '/', label: '交易看板', shortLabel: '看板', icon: LayoutDashboardIcon },
+  { path: '/trades', label: '交易记录', shortLabel: '记录', icon: ListIcon },
+  { path: '/analysis', label: '复盘分析', shortLabel: '分析', icon: BarChart3Icon },
+  { path: '/position-sizing', label: '仓位计算', shortLabel: '仓位', icon: CalculatorIcon },
+  { path: '/settings', label: '设置', shortLabel: '设置', icon: SettingsIcon },
 ];
 
 const sourceViewOptions: Array<{ value: TradeSourceView; label: string; hint: string }> = [
@@ -109,10 +109,18 @@ const LayoutContent = () => {
         </SidebarFooter>
       </Sidebar>
 
-      <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-2">
-          <SidebarTrigger />
-          <div className="flex items-center gap-2">
+      <main className="min-w-0 flex-1 px-4 pb-24 pt-3 sm:px-6 sm:py-8 md:pb-8">
+        <header className="mb-4 flex items-center justify-between gap-2 sm:mb-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <SidebarTrigger className="hidden md:inline-flex" />
+            <div className="flex items-center gap-2 md:hidden">
+              <div className="flex size-7 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
+                <TrendingUpIcon className="size-4" />
+              </div>
+              <span className="truncate text-base font-bold text-foreground">交易复盘</span>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
             <span className="hidden text-xs text-muted-foreground sm:inline">数据来源</span>
             <div
               className="flex items-center rounded-sm border border-border bg-card p-0.5 shadow-sm"
@@ -127,7 +135,7 @@ const LayoutContent = () => {
                     type="button"
                     title={option.hint}
                     onClick={() => setSourceView(option.value)}
-                    className={`rounded-sm px-3 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
+                    className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary sm:px-3 ${
                       active
                         ? 'bg-primary text-primary-foreground'
                         : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -142,6 +150,36 @@ const LayoutContent = () => {
         </header>
         <Outlet />
       </main>
+
+      {/* 手机端底部导航 */}
+      <nav
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:hidden"
+        aria-label="底部导航"
+      >
+        <div className="grid grid-cols-5">
+          {navItems.map((item) => {
+            const active = pathname === item.path;
+            return (
+              <Link
+                key={item.path}
+                to={item.path}
+                aria-current={active ? 'page' : undefined}
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-2.5 text-[11px] font-medium transition-colors ${
+                  active ? 'text-primary' : 'text-muted-foreground active:text-foreground'
+                }`}
+              >
+                <span
+                  className={`absolute top-0 h-0.5 w-8 rounded-full transition-colors ${
+                    active ? 'bg-primary' : 'bg-transparent'
+                  }`}
+                />
+                <item.icon className={`size-5 ${active ? 'stroke-[2.2]' : ''}`} />
+                <span>{item.shortLabel}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
     </>
   );
 };

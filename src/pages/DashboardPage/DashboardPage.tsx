@@ -204,14 +204,14 @@ const KpiCard: React.FC<{
   accentClassName: string;
 }> = ({ label, value, hint, valueClassName = 'text-foreground', accentClassName }) => (
   <Card className={`border-border shadow-sm border-t-2 ${accentClassName}`}>
-    <CardContent className="p-5">
-      <p className="text-sm text-muted-foreground">{label}</p>
+    <CardContent className="p-3.5 sm:p-5">
+      <p className="text-xs text-muted-foreground sm:text-sm">{label}</p>
       <p
-        className={`mt-2 mono-number text-2xl font-semibold leading-none tracking-tight ${valueClassName}`}
+        className={`mt-1.5 mono-number text-lg font-semibold leading-none tracking-tight sm:mt-2 sm:text-2xl ${valueClassName}`}
       >
         {value}
       </p>
-      <p className="mt-3 text-xs text-muted-foreground truncate">{hint}</p>
+      <p className="mt-2 truncate text-[11px] text-muted-foreground sm:mt-3 sm:text-xs">{hint}</p>
     </CardContent>
   </Card>
 );
@@ -374,9 +374,9 @@ const DashboardPage: React.FC = () => {
     return (
       <div className="w-full space-y-6">
         <div className="h-8 w-48 bg-muted animate-pulse rounded-sm" />
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-28 bg-muted animate-pulse rounded-sm" />
+            <div key={i} className="h-24 bg-muted animate-pulse rounded-sm sm:h-28" />
           ))}
         </div>
         <div className="h-[420px] bg-muted animate-pulse rounded-sm" />
@@ -417,8 +417,8 @@ const DashboardPage: React.FC = () => {
         {/* Header */}
         <section className="w-full flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-foreground">交易看板</h1>
-            <p className="text-sm text-muted-foreground mt-1">实时监控您的交易表现与核心指标</p>
+            <h1 className="text-xl font-bold text-foreground sm:text-2xl">交易看板</h1>
+            <p className="mt-1 text-xs text-muted-foreground sm:text-sm">实时监控您的交易表现与核心指标</p>
           </div>
           <Button onClick={() => navigate('/trades/new')} className="gap-2">
             <PlusIcon className="size-4" />
@@ -427,7 +427,7 @@ const DashboardPage: React.FC = () => {
         </section>
 
         {/* KPI Cards */}
-        <section className="w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <section className="w-full grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <KpiCard
             label="总盈亏"
             value={formatSignedCurrency(stats.totalProfit)}

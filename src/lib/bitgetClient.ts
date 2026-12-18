@@ -483,15 +483,19 @@ export class BitgetClient {
 
   private async loadOrderTimeCache(): Promise<Record<string, Record<string, number>>> {
     if (this.orderTimeCache) return this.orderTimeCache;
+    let loaded: Record<string, Record<string, number>> = {};
     try {
       const raw = await getStoredValue(ORDER_TIME_CACHE_KEY);
       const parsed = raw ? (JSON.parse(raw) as unknown) : null;
-      this.orderTimeCache =
-        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-          ? (parsed as Record<string, Record<string, number>>)
-          : {};
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        loaded = parsed as Record<string, Record<string, number>>;
+      }
     } catch {
-      this.orderTimeCache = {};
+      loaded = {};
+    }
+    // 多个品种并发加载时共享同一个缓存对象，避免后加载的覆盖已有结果
+    if (!this.orderTimeCache) {
+      this.orderTimeCache = loaded;
     }
     return this.orderTimeCache;
   }
@@ -548,6 +552,27 @@ export class BitgetClient {
     const byId = new Map<string, IBitgetCfdHistoryOrder>();
     [...left, ...right].forEach((order) => byId.set(String(order.orderId), order));
     return Array.from(byId.values());
+  }
+
+  private async fetchWindowOrdersWithRetry(
+    symbol: string,
+    startTime: number,
+    endTime: number,
+    depth = 0,
+  ): Promise<IBitgetCfdHistoryOrder[]> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.fetchWindowOrders(symbol, startTime, endTime, depth);
+      } catch (error) {
+        lastError = error;
+        if (attempt < 2) {
+          // 手机网络抖动或限流时稍等后重试
+          await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastError;
   }
 
   private async resolveOrderTimes(
@@ -639,7 +664,13 @@ export class BitgetClient {
           }
 
           const mid = Math.floor((task.start + task.end) / 2);
-          const leftWindowOrders = await this.fetchWindowOrders(symbol, task.start, mid);
+          let leftWindowOrders: IBitgetCfdHistoryOrder[];
+          try {
+            leftWindowOrders = await this.fetchWindowOrdersWithRetry(symbol, task.start, mid);
+          } catch {
+            // 单个时间区间重试后仍失败则跳过，不影响其他委托补全时间；未补全的委托下次同步会再试
+            continue;
+          }
           const leftIds = new Set(leftWindowOrders.map((order) => String(order.orderId)));
           const leftOrders = task.orders.filter((order) => leftIds.has(String(order.orderId)));
           const rightOrders = task.orders.filter((order) => !leftIds.has(String(order.orderId)));
@@ -652,7 +683,7 @@ export class BitgetClient {
       }
     };
 
-    const concurrency = Math.min(8, Math.max(1, pending.length));
+    const concurrency = Math.min(3, Math.max(1, pending.length));
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
     return resolvedCount;
   }
@@ -747,9 +778,9 @@ export class BitgetClient {
     let resolvedOrderTimes = 0;
     let timeCacheDirty = false;
 
-    await this.runWithRateLimit(symbols, 8, 125, async (symbol) => {
+    await this.runWithRateLimit(symbols, 3, 125, async (symbol) => {
       try {
-        const orders = await this.fetchWindowOrders(symbol, startTime, endTime);
+        const orders = await this.fetchWindowOrdersWithRetry(symbol, startTime, endTime);
         const spec = specMap.get(symbol);
         const symbolTrades = this.pairSymbolOrders(symbol, spec, orders, positions);
         if (symbolTrades.length === 0) return;

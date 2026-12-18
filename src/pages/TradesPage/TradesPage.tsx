@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { DataTable as Table, type IDataTableProps as TableProps } from '@/components/ui/data-table';
 import {
@@ -48,9 +48,17 @@ import {
   LoaderCircleIcon,
   Trash2Icon,
   ChevronDownIcon,
+  ChevronRightIcon,
+  ArrowRightIcon,
+  CalendarIcon,
+  ClockIcon,
+  InboxIcon,
+  MoreHorizontalIcon,
+  SlidersHorizontalIcon,
   XIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { cn } from '@/lib/utils';
 import {
   matchesSourceView,
   resolveRecordSource,
@@ -324,6 +332,76 @@ const getErrorMessage = (error: unknown, fallback: string) => {
   return fallback;
 };
 
+const MOBILE_PAGE_SIZE = 12;
+
+interface IMobileTradeGroup {
+  key: string;
+  label: string;
+  weekday: string;
+  trades: ITradeRecord[];
+  profit: number;
+  closedCount: number;
+}
+
+const formatShortTradeTime = (value: string) => {
+  const ts = parseTradeTimestamp(value);
+  if (!ts) return '';
+  return format(new Date(ts), 'MM-dd HH:mm');
+};
+
+const formatCardPrice = (value: number) =>
+  `$${Number(value || 0).toLocaleString('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+
+const formatSignedUsd = (value: number) =>
+  `${value > 0 ? '+' : value < 0 ? '-' : ''}$${Math.abs(Number(value || 0)).toLocaleString('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+
+const formatSignedPercent = (value: number) =>
+  `${value > 0 ? '+' : ''}${Number(value || 0).toFixed(2)}%`;
+
+const getProfitToneClass = (value: number) =>
+  value > 0 ? 'text-green-600' : value < 0 ? 'text-red-600' : 'text-foreground';
+
+const groupTradesForMobile = (trades: ITradeRecord[]): IMobileTradeGroup[] => {
+  const groups: IMobileTradeGroup[] = [];
+  const map = new Map<string, IMobileTradeGroup>();
+  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+  trades.forEach((trade) => {
+    const dateValue = trade.exitDate || trade.entryDate;
+    const key = getTradeDateKey(dateValue) || 'unknown';
+    let group = map.get(key);
+    if (!group) {
+      let label = '时间未知';
+      let weekday = '';
+      if (key !== 'unknown') {
+        const date = new Date(`${key}T00:00:00`);
+        label = `${date.getMonth() + 1}月${date.getDate()}日`;
+        weekday = weekdays[date.getDay()] || '';
+      }
+      group = { key, label, weekday, trades: [], profit: 0, closedCount: 0 };
+      map.set(key, group);
+      groups.push(group);
+    }
+    group.trades.push(trade);
+    if (trade.status === 'closed') {
+      group.profit += Number(trade.profit || 0);
+      group.closedCount += 1;
+    }
+  });
+
+  return groups.sort((a, b) => {
+    if (a.key === 'unknown') return 1;
+    if (b.key === 'unknown') return -1;
+    return b.key.localeCompare(a.key);
+  });
+};
+
 const TradesPage: React.FC<ITradesPageProps> = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -342,6 +420,9 @@ const TradesPage: React.FC<ITradesPageProps> = () => {
   const [filterDirection, setFilterDirection] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [filterStrategy, setFilterStrategy] = useState<string>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [showDateSync, setShowDateSync] = useState(false);
+  const [mobileVisibleCount, setMobileVisibleCount] = useState(MOBILE_PAGE_SIZE);
 
   // 来自看板日历双击的日期筛选（?date=YYYY-MM-DD）
   const rawDateParam = searchParams.get('date') || '';
@@ -671,6 +752,30 @@ const TradesPage: React.FC<ITradesPageProps> = () => {
     filterStrategy,
   ]);
 
+  useEffect(() => {
+    setMobileVisibleCount(MOBILE_PAGE_SIZE);
+  }, [searchSymbol, filterDirection, filterStatus, filterStrategy, dateFilter, sourceView]);
+
+  const activeFilterCount =
+    (filterDirection !== 'all' ? 1 : 0) +
+    (filterStatus !== 'all' ? 1 : 0) +
+    (filterStrategy !== 'all' ? 1 : 0) +
+    (dateFilter ? 1 : 0);
+
+  const resetAllFilters = () => {
+    setSearchSymbol('');
+    setFilterDirection('all');
+    setFilterStatus('all');
+    setFilterStrategy('all');
+    if (dateFilter) clearDateFilter();
+  };
+
+  const mobileTrades = useMemo(
+    () => filteredTrades.slice(0, mobileVisibleCount),
+    [filteredTrades, mobileVisibleCount],
+  );
+  const mobileGroups = useMemo(() => groupTradesForMobile(mobileTrades), [mobileTrades]);
+
   const todayDateValue = format(new Date(), 'yyyy-MM-dd');
   const minSyncDateValue = format(
     new Date(Date.now() - (BITGET_MAX_LOOKBACK_DAYS - 1) * BITGET_DAY_MS),
@@ -882,43 +987,42 @@ const TradesPage: React.FC<ITradesPageProps> = () => {
 
       <section className="w-full trades-page">
         {/* 页面标题 */}
-        <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
-          <div>
-            <h1 className="text-2xl font-bold text-foreground">交易记录</h1>
-            <p className="text-sm text-muted-foreground mt-1">
+        <div className="mb-4 flex items-start justify-between gap-3 sm:mb-6">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold text-foreground sm:text-2xl">交易记录</h1>
+            <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
               {sourceView === 'all' ? '全部来源' : sourceView === 'bitget' ? 'Bitget 模拟盘' : 'Gate'}
               {dateFilter ? ` · 平仓日期 ${dateFilter}` : ''} · 共 {filteredTrades.length} 笔交易
             </p>
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {sourceView !== 'bitget' && (
-              <Button
-                variant="outline"
-                onClick={handleSyncTodayGateOrders}
-                disabled={syncingTodayOrders}
-              >
-                {syncingTodayOrders ? (
-                  <LoaderCircleIcon className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <RefreshCwIcon className="mr-2 h-4 w-4" />
-                )}
-                同步今日 TradFi 订单
-              </Button>
-            )}
-            {sourceView !== 'gate' && (
-              <>
-                <Input
-                  type="date"
-                  value={syncFromDate}
-                  min={minSyncDateValue}
-                  max={todayDateValue}
-                  onChange={(e) => setSyncFromDate(e.target.value)}
-                  className="w-[150px] font-mono text-xs"
-                  title="留空：完整重建已有 Bitget 记录的配对；选择日期：从该日 00:00 起同步到当前"
-                  aria-label="Bitget 同步起始日期"
-                />
+          <Button onClick={() => navigate('/trades/new')} className="shrink-0 gap-1.5">
+            <PlusIcon className="size-4" />
+            新增交易
+          </Button>
+        </div>
+
+        {/* 同步与操作 */}
+        <Card className="mb-4 rounded-sm border-border shadow-sm sm:mb-6">
+          <CardContent className="space-y-3 p-3 sm:p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {sourceView !== 'bitget' && (
                 <Button
                   variant="outline"
+                  className="min-w-0 flex-1 gap-2 sm:flex-none"
+                  onClick={handleSyncTodayGateOrders}
+                  disabled={syncingTodayOrders}
+                >
+                  {syncingTodayOrders ? (
+                    <LoaderCircleIcon className="size-4 animate-spin" />
+                  ) : (
+                    <RefreshCwIcon className="size-4" />
+                  )}
+                  同步今日 TradFi 订单
+                </Button>
+              )}
+              {sourceView !== 'gate' && (
+                <Button
+                  className="min-w-0 flex-1 gap-2 sm:flex-none"
                   onClick={() => handleSyncBitgetOrders(syncFromDate ? 'date' : 'incremental')}
                   disabled={syncingBitget}
                   title={
@@ -928,77 +1032,139 @@ const TradesPage: React.FC<ITradesPageProps> = () => {
                   }
                 >
                   {syncingBitget ? (
-                    <LoaderCircleIcon className="mr-2 h-4 w-4 animate-spin" />
+                    <LoaderCircleIcon className="size-4 animate-spin" />
                   ) : (
-                    <RefreshCwIcon className="mr-2 h-4 w-4" />
+                    <RefreshCwIcon className="size-4" />
                   )}
-                  {syncFromDate ? '从所选日期同步' : '同步 Bitget'}
+                  <span className="truncate">
+                    {syncFromDate ? `从 ${syncFromDate} 同步` : syncingBitget ? '正在同步…' : '同步 Bitget'}
+                  </span>
                 </Button>
+              )}
+              {sourceView !== 'gate' && (
                 <Button
-                  variant="ghost"
-                  onClick={() => handleSyncBitgetOrders('full')}
-                  disabled={syncingBitget}
-                  title="扫描全部品种近 30 天成交委托并按 FIFO 完整重建配对"
+                  type="button"
+                  variant={showDateSync || syncFromDate ? 'secondary' : 'outline'}
+                  size="icon"
+                  onClick={() => setShowDateSync((prev) => !prev)}
+                  title="按日期同步"
+                  aria-label="按日期同步"
+                  className="shrink-0"
                 >
-                  全量 30 天
+                  <CalendarIcon className="size-4" />
                 </Button>
-              </>
+              )}
+              <DropdownMenu open={clearMenuOpen} onOpenChange={setClearMenuOpen}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="ml-auto shrink-0"
+                    aria-label="更多操作"
+                    title="更多操作"
+                  >
+                    <MoreHorizontalIcon className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  {sourceView !== 'gate' && (
+                    <DropdownMenuItem
+                      disabled={syncingBitget}
+                      onSelect={() => handleSyncBitgetOrders('full')}
+                    >
+                      <RefreshCwIcon className="mr-2 size-4" />
+                      全量同步（近 30 天）
+                    </DropdownMenuItem>
+                  )}
+                  {sourceView !== 'gate' && <DropdownMenuSeparator />}
+                  <DropdownMenuItem
+                    disabled={bitgetRecordCount === 0}
+                    onSelect={() => {
+                      setClearMenuOpen(false);
+                      setClearTarget('bitget');
+                    }}
+                  >
+                    <Trash2Icon className="mr-2 size-4" />
+                    清空 Bitget 记录（{bitgetRecordCount}）
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={gateRecordCount === 0}
+                    onSelect={() => {
+                      setClearMenuOpen(false);
+                      setClearTarget('gate');
+                    }}
+                  >
+                    <Trash2Icon className="mr-2 size-4" />
+                    清空 Gate 记录（{gateRecordCount}）
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={trades.length === 0}
+                    className="text-red-600 focus:text-red-600"
+                    onSelect={() => {
+                      setClearMenuOpen(false);
+                      setClearTarget('all');
+                    }}
+                  >
+                    <Trash2Icon className="mr-2 size-4" />
+                    清空全部记录（{trades.length}）
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+
+            {(showDateSync || syncFromDate) && sourceView !== 'gate' && (
+              <div className="flex flex-wrap items-center gap-2 rounded-sm border border-border bg-muted/50 p-2">
+                <Input
+                  type="date"
+                  value={syncFromDate}
+                  min={minSyncDateValue}
+                  max={todayDateValue}
+                  onChange={(e) => setSyncFromDate(e.target.value)}
+                  className="mono-number h-9 min-w-0 flex-1 text-xs sm:max-w-[190px]"
+                  aria-label="Bitget 同步起始日期"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 gap-1.5"
+                  onClick={() => handleSyncBitgetOrders('date')}
+                  disabled={!syncFromDate || syncingBitget}
+                >
+                  从该日同步
+                </Button>
+                {syncFromDate && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-9 gap-1 px-2 text-muted-foreground"
+                    onClick={() => setSyncFromDate('')}
+                  >
+                    <XIcon className="size-3.5" />
+                    清除
+                  </Button>
+                )}
+                <p className="w-full text-[11px] leading-relaxed text-muted-foreground">
+                  从所选日期 00:00 起同步至今，并重建该窗口内的成交配对（最多回溯 90 天）
+                </p>
+              </div>
             )}
-            <DropdownMenu open={clearMenuOpen} onOpenChange={setClearMenuOpen}>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" disabled={trades.length === 0}>
-                  <Trash2Icon className="mr-2 h-4 w-4" />
-                  清除重置
-                  <ChevronDownIcon className="ml-1 h-3.5 w-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className="data-[state=closed]:pointer-events-none"
-              >
-                <DropdownMenuItem
-                  disabled={bitgetRecordCount === 0}
-                  onSelect={() => {
-                    setClearMenuOpen(false);
-                    setClearTarget('bitget');
-                  }}
-                >
-                  清空 Bitget 记录（{bitgetRecordCount}）
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={gateRecordCount === 0}
-                  onSelect={() => {
-                    setClearMenuOpen(false);
-                    setClearTarget('gate');
-                  }}
-                >
-                  清空 Gate 记录（{gateRecordCount}）
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="text-red-600 focus:text-red-600"
-                  onSelect={() => {
-                    setClearMenuOpen(false);
-                    setClearTarget('all');
-                  }}
-                >
-                  清空全部记录（{trades.length}）
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button onClick={() => navigate('/trades/new')}>
-              <PlusIcon className="mr-2 h-4 w-4" />
-              新增交易
-            </Button>
-          </div>
-        </div>
+
+            {syncingBitget && (
+              <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                <LoaderCircleIcon className="mt-0.5 size-3.5 shrink-0 animate-spin" />
+                正在拉取 Bitget 成交并补全成交时间；首次同步可能需要 1–3 分钟，请保持屏幕开启
+              </p>
+            )}
+          </CardContent>
+        </Card>
 
         {/* 筛选器 */}
-        <Card className="mb-6 border-border shadow-sm">
-          <CardContent className="p-4">
-            <div className="flex flex-wrap gap-4 items-center">
-              <div className="relative flex-1 min-w-[200px]">
-                <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+        <Card className="mb-4 rounded-sm border-border shadow-sm sm:mb-6">
+          <CardContent className="space-y-3 p-3 sm:p-4">
+            <div className="flex items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <SearchIcon className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   placeholder="搜索标的代码..."
                   value={searchSymbol}
@@ -1006,8 +1172,49 @@ const TradesPage: React.FC<ITradesPageProps> = () => {
                   className="pl-9"
                 />
               </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="shrink-0 gap-1.5 md:hidden"
+                onClick={() => setFiltersOpen((prev) => !prev)}
+              >
+                <SlidersHorizontalIcon className="size-4" />
+                筛选
+                {activeFilterCount > 0 && (
+                  <span className="inline-flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </Button>
+            </div>
+
+            {dateFilter && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
+                  平仓日期
+                  <span className="mono-number">{dateFilter}</span>
+                  <button
+                    type="button"
+                    onClick={clearDateFilter}
+                    className="rounded-full p-0.5 transition-colors hover:bg-primary/20"
+                    title="清除日期筛选"
+                    aria-label="清除日期筛选"
+                  >
+                    <XIcon className="size-3.5" />
+                  </button>
+                </span>
+              </div>
+            )}
+
+            <div
+              className={cn(
+                'gap-2',
+                filtersOpen ? 'grid grid-cols-2' : 'hidden',
+                'md:flex md:flex-wrap md:items-center md:gap-4',
+              )}
+            >
               <Select value={filterDirection} onValueChange={setFilterDirection}>
-                <SelectTrigger className="w-[140px]">
+                <SelectTrigger className="w-full md:w-[140px]">
                   <SelectValue placeholder="方向" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1017,7 +1224,7 @@ const TradesPage: React.FC<ITradesPageProps> = () => {
                 </SelectContent>
               </Select>
               <Select value={filterStatus} onValueChange={setFilterStatus}>
-                <SelectTrigger className="w-[140px]">
+                <SelectTrigger className="w-full md:w-[140px]">
                   <SelectValue placeholder="状态" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1027,7 +1234,7 @@ const TradesPage: React.FC<ITradesPageProps> = () => {
                 </SelectContent>
               </Select>
               <Select value={filterStrategy} onValueChange={setFilterStrategy}>
-                <SelectTrigger className="w-[160px]">
+                <SelectTrigger className="w-full md:w-[160px]">
                   <SelectValue placeholder="策略" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1039,30 +1246,10 @@ const TradesPage: React.FC<ITradesPageProps> = () => {
                   ))}
                 </SelectContent>
               </Select>
-              {dateFilter && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
-                  平仓日期
-                  <span className="mono-number">{dateFilter}</span>
-                  <button
-                    type="button"
-                    onClick={clearDateFilter}
-                    className="rounded-full p-0.5 transition-colors hover:bg-primary/20"
-                    title="清除日期筛选"
-                    aria-label="清除日期筛选"
-                  >
-                    <XIcon className="h-3.5 w-3.5" />
-                  </button>
-                </span>
-              )}
               <Button
                 variant="outline"
-                onClick={() => {
-                  setSearchSymbol('');
-                  setFilterDirection('all');
-                  setFilterStatus('all');
-                  setFilterStrategy('all');
-                  if (dateFilter) clearDateFilter();
-                }}
+                className="col-span-2 md:col-span-1"
+                onClick={resetAllFilters}
               >
                 重置筛选
               </Button>
@@ -1070,8 +1257,168 @@ const TradesPage: React.FC<ITradesPageProps> = () => {
           </CardContent>
         </Card>
 
-        {/* 交易表格 */}
-        <Card className="border-border shadow-sm">
+        {/* 手机端卡片列表 */}
+        <div className="space-y-4 md:hidden">
+          {loading ? (
+            <div className="space-y-2.5">
+              {[0, 1, 2, 3].map((item) => (
+                <div
+                  key={item}
+                  className="h-[104px] animate-pulse rounded-sm border border-border bg-card shadow-sm"
+                />
+              ))}
+            </div>
+          ) : filteredTrades.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-sm border border-dashed border-border bg-card px-6 py-12 text-center shadow-sm">
+              <InboxIcon className="mb-2 size-9 text-muted-foreground/50" />
+              <p className="text-sm font-semibold text-foreground">没有符合条件的交易记录</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {trades.length === 0
+                  ? '点击上方「同步 Bitget」拉取成交记录，或手动新增一笔交易'
+                  : '可以调整搜索关键词或筛选条件'}
+              </p>
+              {(activeFilterCount > 0 || searchSymbol.trim() !== '') && (
+                <Button variant="outline" size="sm" className="mt-4" onClick={resetAllFilters}>
+                  重置筛选
+                </Button>
+              )}
+            </div>
+          ) : (
+            <>
+              {mobileGroups.map((group) => (
+                <div key={group.key} className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="text-sm font-semibold text-foreground">{group.label}</span>
+                      {group.weekday && (
+                        <span className="text-xs text-muted-foreground">{group.weekday}</span>
+                      )}
+                      <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                        {group.trades.length} 笔
+                      </span>
+                    </div>
+                    {group.closedCount > 0 && (
+                      <span
+                        className={`mono-number shrink-0 text-sm font-semibold ${getProfitToneClass(
+                          group.profit,
+                        )}`}
+                      >
+                        {formatSignedUsd(group.profit)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    {group.trades.map((record) => {
+                      const isLong = record.direction === 'long';
+                      const isClosed = record.status === 'closed';
+                      const tone = getProfitToneClass(record.profit);
+                      const entryTime = record.entryDate
+                        ? formatShortTradeTime(record.entryDate)
+                        : '';
+                      const exitTime = record.exitDate ? formatShortTradeTime(record.exitDate) : '';
+                      return (
+                        <button
+                          key={record.id}
+                          type="button"
+                          onClick={() => navigate(`/trades/${record.id}`)}
+                          className="w-full rounded-sm border border-border bg-card p-3.5 text-left shadow-sm transition-colors duration-150 hover:bg-accent active:bg-accent"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="mono-number text-base font-semibold text-foreground">
+                                  {record.symbol}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                                    isLong
+                                      ? 'border-green-200 bg-green-50 text-green-700'
+                                      : 'border-red-200 bg-red-50 text-red-700'
+                                  }`}
+                                >
+                                  {isLong ? (
+                                    <TrendingUpIcon className="size-3" />
+                                  ) : (
+                                    <TrendingDownIcon className="size-3" />
+                                  )}
+                                  {isLong ? '做多' : '做空'}
+                                </span>
+                                {isClosed && (
+                                  <span className="rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[11px] text-gray-600">
+                                    已平仓
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mono-number mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+                                <span className="text-foreground">
+                                  {formatCardPrice(record.entryPrice)}
+                                </span>
+                                <ArrowRightIcon className="size-3 shrink-0" />
+                                <span className="text-foreground">
+                                  {isClosed ? formatCardPrice(record.exitPrice) : '—'}
+                                </span>
+                                <span className="text-border">|</span>
+                                <span>{record.quantity} 手</span>
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              {isClosed ? (
+                                <>
+                                  <p className={`mono-number text-base font-bold leading-tight ${tone}`}>
+                                    {formatSignedUsd(record.profit)}
+                                  </p>
+                                  <p className={`mono-number mt-1 text-xs font-medium ${tone}`}>
+                                    {formatSignedPercent(record.profitPercent)}
+                                  </p>
+                                </>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
+                                  <span className="size-1.5 rounded-full bg-amber-500" />
+                                  持仓中
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 text-[11px] text-muted-foreground">
+                            <span className="inline-flex items-center gap-1">
+                              <ClockIcon className="size-3 shrink-0" />
+                              {entryTime ? `入场 ${entryTime}` : '时间未知'}
+                            </span>
+                            {isClosed && (
+                              <span>{exitTime ? `出场 ${exitTime}` : '出场时间未知'}</span>
+                            )}
+                            {record.strategy && (
+                              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-foreground">
+                                {record.strategy}
+                              </span>
+                            )}
+                            <ChevronRightIcon className="ml-auto size-3.5 shrink-0 text-muted-foreground/60" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+
+              {filteredTrades.length > mobileVisibleCount && (
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => setMobileVisibleCount((count) => count + 20)}
+                >
+                  加载更多（还有 {filteredTrades.length - mobileVisibleCount} 笔）
+                </Button>
+              )}
+              <p className="pb-1 text-center text-[11px] text-muted-foreground">
+                已显示 {Math.min(mobileVisibleCount, filteredTrades.length)} / 共 {filteredTrades.length} 笔
+              </p>
+            </>
+          )}
+        </div>
+
+        {/* 桌面端交易表格 */}
+        <Card className="hidden border-border shadow-sm md:block">
           <CardHeader className="border-b border-border pb-4">
             <CardTitle className="text-base font-semibold">交易列表</CardTitle>
           </CardHeader>
