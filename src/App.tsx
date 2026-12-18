@@ -1,0 +1,32 @@
+import React from 'react';
+import { Route, Routes } from 'react-router-dom';
+
+import Layout from './components/Layout';
+import NotFound from './pages/NotFound/NotFound';
+import DashboardPage from './pages/DashboardPage/DashboardPage';
+import TradesPage from './pages/TradesPage/TradesPage';
+import TradeFormPage from './pages/TradeFormPage/TradeFormPage';
+import TradeDetailPage from './pages/TradeDetailPage/TradeDetailPage';
+import AnalysisPage from './pages/AnalysisPage/AnalysisPage';
+import PositionSizingPage from './pages/PositionSizingPage/PositionSizingPage';
+import SettingsPage from './pages/SettingsPage/SettingsPage';
+
+const RoutesComponent = () => {
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<DashboardPage />} />
+        <Route path="/trades" element={<TradesPage />} />
+        <Route path="/trades/new" element={<TradeFormPage />} />
+        <Route path="/trades/:id/edit" element={<TradeFormPage />} />
+        <Route path="/trades/:id" element={<TradeDetailPage />} />
+        <Route path="/analysis" element={<AnalysisPage />} />
+        <Route path="/position-sizing" element={<PositionSizingPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+      </Route>
+      <Route path="*" element={<NotFound />} />
+    </Routes>
+  );
+};
+
+export default RoutesComponent;
