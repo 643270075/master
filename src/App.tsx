@@ -3,6 +3,7 @@ import { Route, Routes } from 'react-router-dom';
 
 import ReviewPage from './pages/ReviewPage';
 import SyncPage from './pages/SyncPage';
+import { SyncProvider } from './lib/SyncProvider';
 import { JournalProvider } from './lib/JournalProvider';
 import { TradeSourceProvider } from './lib/tradeSource';
 import Layout from './components/Layout';
@@ -19,21 +20,23 @@ const RoutesComponent = () => {
   return (
     <TradeSourceProvider>
       <JournalProvider>
-        <Routes>
-          <Route element={<Layout />}>
-            <Route path="/review" element={<ReviewPage />} />
-            <Route path="/sync" element={<SyncPage />} />
-            <Route index element={<DashboardPage />} />
-            <Route path="/trades" element={<TradesPage />} />
-            <Route path="/trades/new" element={<TradeFormPage />} />
-            <Route path="/trades/:id/edit" element={<TradeFormPage />} />
-            <Route path="/trades/:id" element={<TradeDetailPage />} />
-            <Route path="/analysis" element={<AnalysisPage />} />
-            <Route path="/position-sizing" element={<PositionSizingPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-          </Route>
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+        <SyncProvider>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route path="/review" element={<ReviewPage />} />
+              <Route path="/sync" element={<SyncPage />} />
+              <Route index element={<DashboardPage />} />
+              <Route path="/trades" element={<TradesPage />} />
+              <Route path="/trades/new" element={<TradeFormPage />} />
+              <Route path="/trades/:id/edit" element={<TradeFormPage />} />
+              <Route path="/trades/:id" element={<TradeDetailPage />} />
+              <Route path="/analysis" element={<AnalysisPage />} />
+              <Route path="/position-sizing" element={<PositionSizingPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+            </Route>
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </SyncProvider>
       </JournalProvider>
     </TradeSourceProvider>
   );

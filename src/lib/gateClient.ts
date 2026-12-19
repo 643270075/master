@@ -309,7 +309,7 @@ async function fetchTradfiMt5Account(credentials: IGateCredentials): Promise<ITr
 }
 
 export async function fetchTodayGateTradfiOrders(
-  params: { limit?: number; contract?: string } = {},
+  params: { limit?: number; contract?: string; skipDiagnostics?: boolean } = {},
   credentialsOverride?: IGateCredentials,
 ): Promise<IFetchTodayGateTradfiOrdersResponse> {
   const credentials = credentialsOverride ?? (await getGateCredentials());
@@ -330,8 +330,8 @@ export async function fetchTodayGateTradfiOrders(
   const orderMap = new Map<string, IGateTradfiOrderItem>();
   [...historyResult.items, ...openResult.items]
     .filter((item) => {
-      if (!item.createTime || item.createTime <= 0) return true;
-      return item.createTime >= from && item.createTime <= to;
+      const time = item.finishTime || item.createTime;
+      return !time || (time >= from && time <= to);
     })
     .filter((item) => {
       if (!normalizedQuerySymbol) return true;
@@ -351,7 +351,7 @@ export async function fetchTodayGateTradfiOrders(
     query: { limit, contract: normalizedQuerySymbol },
   };
 
-  if (items.length === 0) {
+  if (items.length === 0 && !params.skipDiagnostics) {
     const topContracts = summarizeContracts(historyResult.items);
     const topContractText =
       topContracts.length > 0

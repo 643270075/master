@@ -120,14 +120,21 @@ export function TradeRow({
       <div className="grow">
         <strong>{t.symbol}</strong>
         <small>
-          {local(at(t), 'MM/dd HH:mm') || '时间未知'} ·{' '}
-          {t.strategy || sources[t.source || 'manual']}
+          {local(at(t), at(t)?.length === 10 ? 'MM/dd' : 'MM/dd HH:mm') ||
+            '时间未知'}{' '}
+          · {t.strategy || sources[t.source || 'manual']}
         </small>
       </div>
       <div className="end">
         {closed(t) ? (
           <>
-            <b className={tone(t.profit)}>{money(t.profit)}</b>
+            <b className={tone(t.profit)}>
+              {t.source === 'bitget' &&
+              (!t.bitget?.settlement || t.bitget.settlement.allocated)
+                ? '≈ '
+                : ''}
+              {money(t.profit)}
+            </b>
             <small>
               {pending(t) ? '待复盘 · ' : ''}
               {percent(t.profitPercent)}

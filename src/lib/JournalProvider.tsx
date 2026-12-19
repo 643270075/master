@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useState,
   useMemo,
@@ -18,6 +19,8 @@ interface Journal {
   busy: boolean;
   date: string;
   commit: (next: Trade[]) => Promise<boolean>;
+  readLatest: () => Trade[];
+  applySync: (merge: (current: Trade[]) => Trade[]) => Promise<void>;
 }
 const Context = createContext<Journal>(null);
 export const useJournal = () => useContext(Context);
@@ -27,8 +30,9 @@ export function JournalProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [date, setDate] = useState(today);
-  const lock = useRef(false);
+  const writes = useRef(Promise.resolve());
   const latest = useRef<Trade[]>(null);
+  const readLatest = useCallback(() => latest.current, []);
   const load = () => {
     setError(false);
     loadTradeRecords<Trade>()
@@ -78,24 +82,38 @@ export function JournalProvider({ children }: { children: ReactNode }) {
       );
     } catch {}
   }, [rows, all]);
+  // 网络请求可以并行，写入串行执行。每次合并都以最近一次成功保存的版本为准。
+  const applySync = useCallback((merge: (current: Trade[]) => Trade[]) => {
+    const write = writes.current.then(async () => {
+      const current = latest.current;
+      const next = merge(current);
+      if (current === next) return;
+      setBusy(true);
+      try {
+        const saved = await saveTradeRecords(next);
+        latest.current = saved;
+        setAll(saved);
+      } finally {
+        setBusy(false);
+      }
+    });
+    writes.current = write.catch(() => {});
+    return write;
+  }, []);
   async function commit(next: Trade[]) {
-    if (lock.current || all !== latest.current) {
-      toast.error('交易记录已变动，请重新操作');
-      return false;
-    }
-    lock.current = true;
-    setBusy(true);
     try {
-      const saved = await saveTradeRecords(next);
-      latest.current = saved;
-      setAll(saved);
+      await applySync((current) => {
+        if (current !== all) throw Error('交易记录已更新，请重新保存');
+        return next;
+      });
       return true;
-    } catch {
-      toast.error('保存失败，请检查本机存储空间后重试');
+    } catch (error) {
+      toast.error(
+        latest.current !== all
+          ? '交易记录已更新，请重新保存'
+          : '保存失败，请检查本机存储空间后重试',
+      );
       return false;
-    } finally {
-      lock.current = false;
-      setBusy(false);
     }
   }
   if (error)
@@ -114,7 +132,9 @@ export function JournalProvider({ children }: { children: ReactNode }) {
       </div>
     );
   return (
-    <Context.Provider value={{ all, rows, date, busy, commit }}>
+    <Context.Provider
+      value={{ all, rows, date, busy, commit, readLatest, applySync }}
+    >
       {children}
     </Context.Provider>
   );

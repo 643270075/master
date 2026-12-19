@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { parseISO } from 'date-fns';
 import { useJournal } from '@/lib/JournalProvider';
 import {
+  sources,
   stats,
   day,
   labels,
@@ -28,6 +29,7 @@ function Breakdown({ rows }: { rows: Trade[] }) {
       [t.emotions],
       labels(t),
       [local(at(t), 'i')],
+      [sources[t.source || 'manual']],
     ][mode];
     for (const key of new Set(keys.length ? keys : ['未分类'])) {
       const name = key || '未分类';
@@ -45,13 +47,18 @@ function Breakdown({ rows }: { rows: Trade[] }) {
     <section className="panel stack">
       <h2>表现对比</h2>
       <Tabs
-        items={['策略', '标的', '情绪', '标签', '星期']}
+        items={['策略', '标的', '情绪', '标签', '星期', '来源']}
         label="对比维度"
         value={mode}
         change={set}
       />
       <small>
-        {mode === 3 ? '一笔交易可计入多个标签。' : ''}点开分组查看交易。
+        {mode === 5
+          ? '顶部选择「全部来源」可同时比较各来源。'
+          : mode === 3
+            ? '一笔交易可计入多个标签。'
+            : ''}
+        点开分组查看交易。
       </small>
       {data.map(({ key, items, s }) => (
         <details key={mode + key} className="breakdown">

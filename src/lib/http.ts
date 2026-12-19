@@ -1,4 +1,13 @@
-import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
+
+const ledgerPlugin = registerPlugin<{
+  read(request: object): Promise<{ text: string }>;
+}>('BitgetLedger');
+function parseLedger(text: string) {
+  return JSON.parse(
+    text.replace(/("(?:id|orderId|cursor)"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"'),
+  );
+}
 
 export interface IHttpGetResponse {
   status: number;
@@ -26,6 +35,19 @@ export async function httpGetJson(
   headers: Record<string, string>,
   timeoutMs = 15000,
 ): Promise<IHttpGetResponse> {
+  const ledger =
+    new URL(url).pathname === '/api/v3/cfd/account/financial-records';
+  if (ledger && Capacitor.getPlatform() === 'android') {
+    const { text } = await ledgerPlugin.read({
+      url,
+      headers,
+      connectTimeout: timeoutMs,
+      readTimeout: timeoutMs,
+      disableRedirects: true,
+    });
+    const { status, data } = parseLedger(text);
+    return { status, data, rawText: text };
+  }
   if (Capacitor.isNativePlatform()) {
     const response = await CapacitorHttp.request({
       url,
@@ -39,7 +61,7 @@ export async function httpGetJson(
       const text = data;
       if (text.trim() !== '') {
         try {
-          data = JSON.parse(text);
+          data = ledger ? parseLedger(text) : JSON.parse(text);
         } catch {
           data = text;
         }
@@ -66,7 +88,7 @@ export async function httpGetJson(
     let data: unknown = null;
     if (text.trim() !== '') {
       try {
-        data = JSON.parse(text);
+        data = ledger ? parseLedger(text) : JSON.parse(text);
       } catch {
         data = text;
       }

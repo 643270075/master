@@ -208,6 +208,26 @@ body {
   width: 100%;
   height: 100%;
 }
+.tools .iconBtn { position:relative; }
+.syncIssue {
+  position:absolute;
+  right:3px;
+  top:5px;
+  background:var(--primary);
+  color:var(--card);
+  font-size:11px;
+  font-weight:700;
+  line-height:15px;
+  width:15px;
+  text-align:center;
+  border-radius:50%;
+}
+.syncStatus {
+  padding:12px;
+  background:var(--accent);
+  border-left:2px solid var(--primary);
+}
+.syncStatus p { margin-top:4px; }
 .source:focus-within {
   outline: 2px solid var(--primary);
 }

@@ -19,39 +19,11 @@ export type {
 
 export type IBitgetCfdSyncTradeItem = IBitgetCfdSyncTrade;
 
-export interface IFetchBitgetCfdTradesParams {
-  symbols?: string;
-  days?: number;
-  startTime?: number;
-}
-
-export interface IFetchBitgetCfdTradesResponse {
-  items: IBitgetCfdSyncTradeItem[];
-  range: {
-    from: number;
-    to: number;
-  };
-  query: {
-    days: number;
-    startTime?: number | null;
-    symbolCount: number;
-    symbols: string[];
-  };
-  diagnostics: {
-    message: string;
-    scannedSymbols: number;
-    symbolsWithOrders: string[];
-    totalOrders: number;
-    resolvedOrderTimes?: number;
-    missingTimeCount?: number;
-    warnings: string[];
-    errors: Array<{
-      symbol: string;
-      message: string;
-    }>;
-  };
-}
-
+import type {
+  ISyncBitgetTradesParams as IFetchBitgetCfdTradesParams,
+  IFetchBitgetCfdTradesResponse,
+} from '@/lib/bitgetClient';
+export type { IFetchBitgetCfdTradesParams, IFetchBitgetCfdTradesResponse };
 export async function fetchBitgetCfdTrades(
   params: IFetchBitgetCfdTradesParams = {},
 ): Promise<IFetchBitgetCfdTradesResponse> {

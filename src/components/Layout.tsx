@@ -18,6 +18,7 @@ import {
   Settings,
   ChevronLeft,
 } from 'lucide-react';
+import { useSync, isSyncing } from '@/lib/SyncProvider';
 import { Source } from './JournalUI';
 
 const tabs = [
@@ -39,6 +40,11 @@ const titles = {
 };
 const positions = new Map<string, number>();
 export default function Layout() {
+  const { status } = useSync();
+  const syncing = Object.values(status).some(isSyncing);
+  const syncIssue = Object.values(status).some(
+    (s) => s.phase === 'error' || s.phase === 'partial',
+  );
   const { pathname: path, key, search } = useLocation();
   const action = useNavigationType();
   const nav = useNavigate();
@@ -95,8 +101,25 @@ export default function Layout() {
               </Link>
             )}
             {main && (
-              <Link className="iconBtn" aria-label="同步交易" to="/sync">
-                <RefreshCw />
+              <Link
+                className="iconBtn"
+                aria-label={
+                  syncing
+                    ? '同步交易中，查看进度'
+                    : syncIssue
+                      ? '同步交易有异常，查看详情'
+                      : '同步交易'
+                }
+                to="/sync"
+              >
+                <RefreshCw
+                  className={syncing ? 'animate-spin text-primary' : ''}
+                />
+                {syncIssue && (
+                  <span className="syncIssue" aria-hidden="true">
+                    !
+                  </span>
+                )}
               </Link>
             )}
             {(main || path === '/sync') && (

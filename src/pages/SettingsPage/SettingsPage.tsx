@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { testBitgetCredentials } from '@/api';
 import { Tabs } from '@/components/JournalUI';
 import { Link } from 'react-router-dom';
+import { useSync } from '@/lib/SyncProvider';
 import { useJournal } from '@/lib/JournalProvider';
 import { sources } from '@/lib/journal';
 import { Input } from '@/components/ui/input';
@@ -67,6 +68,7 @@ const PasswordInput: React.FC<IPasswordInputProps> = ({
 );
 
 const SettingsPage: React.FC = () => {
+  const { credentialsChanged, status } = useSync();
   const [bitgetForm, setBitgetForm] = useState({
     apiKey: '',
     apiSecret: '',
@@ -141,6 +143,7 @@ const SettingsPage: React.FC = () => {
         baseUrl: DEFAULT_BITGET_BASE_URL,
       });
       setBitgetSaved(true);
+      credentialsChanged('bitget');
       toast.success('Bitget 凭证已保存到本机');
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -181,6 +184,7 @@ const SettingsPage: React.FC = () => {
   const handleClearBitget = async () => {
     if (!window.confirm('确认清除本机保存的 Bitget 凭证？')) return;
     await clearBitgetCredentials();
+    credentialsChanged('bitget');
     setBitgetForm({ apiKey: '', apiSecret: '', passphrase: '', demo: true });
     setBitgetSaved(false);
     toast.success('已清除 Bitget 凭证');
@@ -200,6 +204,7 @@ const SettingsPage: React.FC = () => {
         baseUrl: DEFAULT_GATE_BASE_URL,
       });
       setGateSaved(true);
+      credentialsChanged('gate');
       toast.success('Gate 凭证已保存到本机');
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -212,6 +217,7 @@ const SettingsPage: React.FC = () => {
   const handleClearGate = async () => {
     if (!window.confirm('确认清除本机保存的 Gate 凭证？')) return;
     await clearGateCredentials();
+    credentialsChanged('gate');
     setGateForm({ apiKey: '', apiSecret: '' });
     setGateSaved(false);
     toast.success('已清除 Gate 凭证');
@@ -229,7 +235,10 @@ const SettingsPage: React.FC = () => {
           sources[target] +
           ' 的全部 ' +
           count +
-          ' 笔交易及单笔复盘？每日总结将保留。',
+          ' 笔交易及单笔复盘？每日总结将保留。' +
+          (target === 'manual'
+            ? ''
+            : '保留凭证时，下次自动同步可能重新导入交易。'),
       )
     )
       return;
@@ -242,14 +251,17 @@ const SettingsPage: React.FC = () => {
   const fields = bitget
     ? ['apiKey', 'apiSecret', 'passphrase']
     : ['apiKey', 'apiSecret'];
-  const saving = savingBitget || savingGate;
+  const saving =
+    savingBitget ||
+    savingGate ||
+    status[bitget ? 'bitget' : 'gate'].phase === 'saving';
   return (
     <div className="stack editor">
       <section className="panel stack">
         <div className="line">
           <h2>交易所连接</h2>
           <Link className="textBtn" to="/sync">
-            前往同步
+            同步状态
           </Link>
         </div>
         <Tabs
@@ -272,7 +284,7 @@ const SettingsPage: React.FC = () => {
           </small>
         </div>
         <p className="hint">
-          手动记录无需配置。凭证明文保存在本机，请仅使用只读权限。模拟盘和实盘记录共用同一来源，请勿混用账户。
+          保存后立即同步，下次打开应用会自动更新。手动记录无需配置。凭证明文保存在本机，请仅使用只读权限。模拟盘和实盘记录共用同一来源，请勿混用账户。
         </p>
         {bitget && (
           <Tabs

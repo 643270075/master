@@ -15,7 +15,16 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     @Override
+    public void onResume() {
+        super.onResume();
+        if (getBridge() != null) {
+            getBridge().triggerWindowJSEvent("journal-resume");
+        }
+    }
+
+    @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(BitgetLedgerPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Android 15 (targetSdk 35) 默认启用 edge-to-edge，内容会延伸到状态栏下面。

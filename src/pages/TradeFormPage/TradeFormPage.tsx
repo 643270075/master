@@ -3,8 +3,8 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
 import { toast } from 'sonner';
 import { Check, NotebookPen } from 'lucide-react';
-import { useJournal } from '@/lib/JournalProvider';
 import { useTradeSourceView } from '@/lib/tradeSource';
+import { useJournal } from '@/lib/JournalProvider';
 import {
   local,
   money,
@@ -31,7 +31,7 @@ export default function TradeFormPage() {
     [params] = useSearchParams(),
     nav = useNavigate();
   const { all, busy, commit } = useJournal();
-  const { setSourceView } = useTradeSourceView();
+  const { sourceView } = useTradeSourceView();
   const t = all.find((x) => x.id === id);
   const review = !!id && params.has('review'),
     closing = !!id && params.has('close');
@@ -42,7 +42,15 @@ export default function TradeFormPage() {
       id +
       (review ? '.review' : closing ? '.close' : '.edit')
     : 'journal.new.v2';
-  const revision = JSON.stringify(t) || '';
+  const revision = synced
+    ? JSON.stringify([
+        t.strategy,
+        t.setupNotes,
+        t.exitNotes,
+        t.emotions,
+        labels(t),
+      ])
+    : JSON.stringify(t) || '';
   const defaults = {
     symbol: t?.symbol || '',
     short: t?.direction === 'short',
@@ -63,7 +71,11 @@ export default function TradeFormPage() {
   const [form, set] = useState<typeof defaults>(() => {
     try {
       const draft = JSON.parse(sessionStorage.getItem(draftKey) || 'null');
-      if (draft && draft.revision === revision)
+      if (
+        draft &&
+        (draft.revision === revision ||
+          (synced && draft.revision === JSON.stringify(t)))
+      )
         return { ...defaults, ...draft.fields };
     } catch {}
     return defaults;
@@ -126,8 +138,8 @@ export default function TradeFormPage() {
       })}
     </div>
   );
-  const { done, short, entry, exit, quantity, multiplier, fees, start, end } =
-    form;
+  const { short, entry, exit, quantity, multiplier, fees, start, end } = form;
+  const done = synced ? t.status === 'closed' : form.done;
   const ok =
     positive(entry) &&
     positive(quantity) &&
@@ -211,11 +223,18 @@ export default function TradeFormPage() {
       ))
     )
       return;
-    if (!id) setSourceView('all');
     try {
       sessionStorage.removeItem(draftKey);
     } catch {}
-    toast.success(review ? '复盘已保存' : done ? '已保存交易' : '已记录持仓');
+    toast.success(
+      !id && sourceView !== 'manual' && sourceView !== 'all'
+        ? '已保存，可切换到「手动记录」查看'
+        : review
+          ? '复盘已保存'
+          : done
+            ? '已保存交易'
+            : '已记录持仓',
+    );
     if (id && history.state?.idx > 0) nav(-1);
     else nav('/trades', { replace: true });
   }
@@ -245,8 +264,11 @@ export default function TradeFormPage() {
             恢复原笔记
           </button>
           <small>
-            {local(t.entryDate, 'yyyy-MM-dd HH:mm')} ·{' '}
-            {synced ? '成交数据由交易所同步' : '仅更新复盘信息'}
+            {local(
+              t.entryDate,
+              t.entryDate?.length === 10 ? 'yyyy-MM-dd' : 'yyyy-MM-dd HH:mm',
+            )}{' '}
+            · {synced ? '成交数据由交易所同步' : '仅更新复盘信息'}
           </small>
         </section>
       ) : (

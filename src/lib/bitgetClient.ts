@@ -1,10 +1,21 @@
 import CryptoJS from 'crypto-js';
-import {
-  getBitgetCredentials,
-  type IBitgetCredentials,
-} from './credentials';
+import { getBitgetCredentials, type IBitgetCredentials } from './credentials';
 import { httpGetJson } from './http';
-import { getStoredValue, setStoredValue } from './storage';
+import {
+  DAY,
+  fetchLedger,
+  fetchOrders,
+  resolveDays,
+  compareIds,
+  directTime,
+  idOf,
+  matchLedger,
+  settlement,
+  type LedgerRow,
+  type TimeMap,
+  type TimeSource,
+  type ReadPage,
+} from './bitgetHistory';
 
 export interface IBitgetApiResponse<T> {
   code: string;
@@ -86,6 +97,9 @@ export interface IBitgetCfdHistoryOrder {
   stopLoss?: string;
   status?: string;
   trxId?: string;
+  execTime?: string;
+  tradeTime?: string;
+  fillTime?: string;
   orderId?: string;
 }
 
@@ -100,18 +114,26 @@ export interface IBitgetCfdSyncTrade {
   profit: number;
   profitPercent: number;
   fee: number;
+  gross?: number;
   status: 'open' | 'closed';
   entryOrderIds: string[];
   exitOrderId: string;
   contractSize: number;
   commissionRate: number;
-  lastOrderId: number;
+  lastOrderId: string;
+  settlement?: ReturnType<typeof settlement>;
+  entrySource?: TimeSource;
+  exitSource?: TimeSource;
   entryTime?: number | null;
   exitTime?: number | null;
 }
 
 export interface ISyncBitgetTradesParams {
   symbols?: string;
+  onlyRequested?: boolean;
+  signal?: AbortSignal;
+  knownTimes?: Map<string, TimeMap>;
+  onProgress?: (stage: string) => void;
   days?: number;
   startTime?: number;
 }
@@ -138,26 +160,25 @@ export interface IFetchBitgetCfdTradesResponse {
 }
 
 const BITGET_SUCCESS_CODE = '00000';
-const MAX_QUERY_RANGE_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1000;
-const ORDER_TIME_CACHE_KEY = 'mobile_bitget_order_times_v1';
-const INSTRUMENT_CACHE_TTL_MS = 10 * 60 * 1000;
-const ORDER_TIME_PRECISION_MS = 60 * 1000;
-const ORDER_WINDOW_LIMIT = 50;
+const MAX_LOOKBACK_MS = 90 * DAY;
 const MIN_REQUEST_INTERVAL_MS = 110;
-
+class RetryableError extends Error {}
 type CredentialsProvider = () => Promise<IBitgetCredentials>;
 
 export class BitgetClient {
-  private instrumentsCache: { fetchedAt: number; items: IBitgetCfdInstrument[] } | null = null;
   private lastRequestStartedAt = 0;
-  private orderTimeCache: Record<string, Record<string, number>> | null = null;
-
-  constructor(private readonly credentialsProvider: CredentialsProvider = getBitgetCredentials) {}
+  private nextLedgerAt = 0;
+  private readonly credentialsProvider: CredentialsProvider;
+  constructor(provider: CredentialsProvider = getBitgetCredentials) {
+    this.credentialsProvider = provider;
+  }
 
   private async waitForRequestSlot() {
     const now = Date.now();
-    const waitMs = Math.max(0, this.lastRequestStartedAt + MIN_REQUEST_INTERVAL_MS - now);
+    const waitMs = Math.max(
+      0,
+      this.lastRequestStartedAt + MIN_REQUEST_INTERVAL_MS - now,
+    );
     this.lastRequestStartedAt = now + waitMs;
     if (waitMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, waitMs));
@@ -174,7 +195,9 @@ export class BitgetClient {
   }) {
     const queryPart = args.queryString ? `?${args.queryString}` : '';
     const preHash = `${args.timestamp}${args.method.toUpperCase()}${args.requestPath}${queryPart}${args.body}`;
-    return CryptoJS.HmacSHA256(preHash, args.apiSecret).toString(CryptoJS.enc.Base64);
+    return CryptoJS.HmacSHA256(preHash, args.apiSecret).toString(
+      CryptoJS.enc.Base64,
+    );
   }
 
   private toFiniteNumber(value: unknown, fallback = 0): number {
@@ -195,11 +218,17 @@ export class BitgetClient {
       body?: unknown;
       context?: string;
       credentials?: IBitgetCredentials;
+      check?: () => void;
+      signal?: AbortSignal;
     } = {},
   ): Promise<T> {
-    const credentials = options.credentials ?? (await this.credentialsProvider());
+    const credentials =
+      options.credentials ?? (await this.credentialsProvider());
     const { apiKey, apiSecret, passphrase } = credentials;
-    const baseUrl = (credentials.baseUrl || 'https://api.bitget.com').replace(/\/+$/, '');
+    const baseUrl = (credentials.baseUrl || 'https://api.bitget.com').replace(
+      /\/+$/,
+      '',
+    );
     const demo = credentials.demo !== false;
     const context = options.context || apiPath;
 
@@ -212,6 +241,14 @@ export class BitgetClient {
 
     const queryString = new URLSearchParams(query).toString();
     const body = options.body === undefined ? '' : JSON.stringify(options.body);
+    if (apiPath.endsWith('/financial-records')) {
+      const wait = this.nextLedgerAt - Date.now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+    await this.waitForRequestSlot();
+    if (apiPath.endsWith('/financial-records'))
+      this.nextLedgerAt = Date.now() + 1050;
+    options.check?.();
     const timestamp = Date.now().toString();
     const sign = this.buildSign({
       timestamp,
@@ -236,19 +273,37 @@ export class BitgetClient {
       headers.paptrading = '1';
     }
 
-    await this.waitForRequestSlot();
-
     let response;
+    const signal = options.signal;
+    let abort: () => void;
+    let timer: ReturnType<typeof setTimeout>;
     try {
-      response = await httpGetJson(requestUrl, headers, 15000);
+      response = await Promise.race([
+        httpGetJson(requestUrl, headers, 10000),
+        new Promise<never>((_, reject) => {
+          abort = () => reject(Error('同步已取消'));
+          signal?.addEventListener('abort', abort, { once: true });
+          timer = setTimeout(() => reject(Error('请求超时')), 15000);
+        }),
+      ]);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Bitget 服务暂不可用: ${message}（请确认手机已开启可访问 Bitget 的网络/代理）`);
+      options.check?.();
+      throw new RetryableError(
+        'Bitget 网络请求失败：' + (error as Error).message,
+      );
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
     }
-
-    const payload = response.data as IBitgetApiResponse<T> | '' | null | undefined;
+    if (response.status === 429 || response.status >= 500)
+      throw new RetryableError('Bitget HTTP ' + response.status);
+    const payload = response.data as
+      | IBitgetApiResponse<T>
+      | ''
+      | null
+      | undefined;
     if (payload === '' || payload === null || payload === undefined) {
-      return null as T;
+      throw new RetryableError('Bitget 返回空响应');
     }
     if (typeof payload !== 'object' || payload.code !== BITGET_SUCCESS_CODE) {
       const detail =
@@ -261,35 +316,30 @@ export class BitgetClient {
   }
 
   async getFundDetail(credentials?: IBitgetCredentials) {
-    return this.request<IBitgetCfdFundDetail>('GET', '/api/v3/cfd/account/fund-detail', {
-      context: 'cfd/account/fund-detail',
-      credentials,
-    });
+    return this.request<IBitgetCfdFundDetail>(
+      'GET',
+      '/api/v3/cfd/account/fund-detail',
+      {
+        context: 'cfd/account/fund-detail',
+        credentials,
+      },
+    );
   }
 
-  async listInstruments(query: { symbol?: string } = {}, credentials?: IBitgetCredentials) {
-    const items = await this.request<IBitgetCfdInstrument[]>('GET', '/api/v3/cfd/account/instruments', {
-      query: { symbol: query.symbol },
-      context: 'cfd/account/instruments',
-      credentials,
-    });
+  async listInstruments(
+    query: { symbol?: string } = {},
+    credentials?: IBitgetCredentials,
+  ) {
+    const items = await this.request<IBitgetCfdInstrument[]>(
+      'GET',
+      '/api/v3/cfd/account/instruments',
+      {
+        query: { symbol: query.symbol },
+        context: 'cfd/account/instruments',
+        credentials,
+      },
+    );
     return { items: items || [], query };
-  }
-
-  private async getInstrumentSpecs(): Promise<IBitgetCfdInstrument[]> {
-    if (
-      this.instrumentsCache &&
-      Date.now() - this.instrumentsCache.fetchedAt < INSTRUMENT_CACHE_TTL_MS
-    ) {
-      return this.instrumentsCache.items;
-    }
-
-    const items =
-      (await this.request<IBitgetCfdInstrument[] | null>('GET', '/api/v3/cfd/account/instruments', {
-        context: 'cfd/account/instruments(all)',
-      })) || [];
-    this.instrumentsCache = { fetchedAt: Date.now(), items };
-    return items;
   }
 
   private calcCommission(
@@ -301,7 +351,7 @@ export class BitgetClient {
     if (!spec) return 0;
     const rate = this.toFiniteNumber(spec.commissionRate, 0);
     if (rate === 0) return 0;
-    if (spec.commissionType === '1') {
+    if (String(spec.commissionType) === '1') {
       return this.roundNumber((qty * contractSize * price * rate) / 100, 4);
     }
     return this.roundNumber(qty * rate, 4);
@@ -311,562 +361,399 @@ export class BitgetClient {
     symbol: string,
     spec: IBitgetCfdInstrument | undefined,
     orders: IBitgetCfdHistoryOrder[],
-    positions: IBitgetCfdPosition[] | null,
+    positions: IBitgetCfdPosition[],
+    ledger: Map<string, LedgerRow[]>,
+    times: TimeMap,
   ): IBitgetCfdSyncTrade[] {
-    const contractSize = Math.abs(this.toFiniteNumber(spec?.contractSize, 1)) || 1;
-    const commissionRate = this.toFiniteNumber(spec?.commissionRate, 0);
     const EPS = 1e-8;
-
-    const positionPool = (positions || [])
-      .filter(
-        (pos) =>
-          pos &&
-          pos.symbol &&
-          pos.symbol.toUpperCase() === symbol &&
-          (pos.side === 'buy' || pos.side === 'sell'),
-      )
-      .map((pos) => ({
-        positionId: String(pos.positionId ?? ''),
-        side: pos.side,
-        qty: Math.abs(this.toFiniteNumber(pos.qty, 0)),
-        openPrice: this.toFiniteNumber(pos.openPrice, 0),
-      }))
-      .filter((pos) => pos.qty > EPS);
-
-    const filledOrders = orders
-      .filter((order) => order && (order.status === 'filled' || order.status === 'partially_filled'))
-      .map((order) => {
-        const executedQty = this.toFiniteNumber(order.cumExecQty, 0);
-        return {
-          orderId: String(order.orderId),
-          orderIdNum: this.toFiniteNumber(order.orderId, 0),
-          side: order.side === 'sell' ? ('sell' as const) : ('buy' as const),
-          price: this.toFiniteNumber(order.price, 0),
-          qty: executedQty > 0 ? executedQty : this.toFiniteNumber(order.qty, 0),
-        };
-      })
-      .filter((order) => order.price > 0 && order.qty > 0)
-      .sort((a, b) => a.orderIdNum - b.orderIdNum);
-
-    const openLots: Array<{ side: 'buy' | 'sell'; qty: number; price: number; orderId: string }> = [];
+    const contractSize = +spec?.contractSize;
+    const commissionRate = +spec?.commissionRate || 0;
+    const fx =
+      spec?.priceCurrency && !['USD', 'USDT'].includes(spec.priceCurrency)
+        ? +spec.exchangeRate
+        : 1;
     const trades: IBitgetCfdSyncTrade[] = [];
-
-    for (const order of filledOrders) {
-      let remaining = order.qty;
-      let closeIndex = 0;
-
-      while (remaining > EPS) {
-        const oppositeIndex = openLots.findIndex(
-          (lot) => lot.side !== order.side && lot.qty > EPS,
-        );
-        if (oppositeIndex < 0) break;
-
-        const lot = openLots[oppositeIndex];
-        const matchQty = Math.min(remaining, lot.qty);
-        const direction: 'long' | 'short' = lot.side === 'buy' ? 'long' : 'short';
-        const gross =
-          (order.price - lot.price) * matchQty * contractSize * (direction === 'long' ? 1 : -1);
-        const fee = this.calcCommission(spec, matchQty, order.price, contractSize);
-        const profit = this.roundNumber(gross - fee, 2);
-        const notional = lot.price * matchQty * contractSize;
-        const profitPercent = notional > 0 ? this.roundNumber((profit / notional) * 100, 2) : 0;
-
-        const key = `${symbol}_${order.orderId}_${closeIndex}`;
-        trades.push({
-          id: key,
-          sourceOrderId: key,
-          symbol,
-          direction,
-          entryPrice: lot.price,
-          exitPrice: order.price,
-          quantity: this.roundNumber(matchQty, 6),
-          profit,
-          profitPercent,
-          fee,
-          status: 'closed',
-          entryOrderIds: [lot.orderId],
-          exitOrderId: order.orderId,
-          contractSize,
-          commissionRate,
-          lastOrderId: order.orderIdNum,
-        });
-
-        closeIndex += 1;
-        lot.qty = this.roundNumber(lot.qty - matchQty, 8);
-        remaining = this.roundNumber(remaining - matchQty, 8);
-        if (lot.qty <= EPS) {
-          openLots.splice(oppositeIndex, 1);
-        }
-      }
-
-      if (remaining > EPS) {
-        openLots.push({ side: order.side, qty: remaining, price: order.price, orderId: order.orderId });
-      }
-    }
-
-    for (const lot of openLots) {
-      if (lot.qty <= EPS) continue;
-      let openQty = lot.qty;
-      let entryPrice = lot.price;
-
-      if (positions) {
-        // Bitget CFD 的持仓 ID 即开仓委托 ID；持仓 openPrice 是实际成交均价，优先用它替代委托价
-        const directPosition = positionPool.find(
-          (pos) => pos.positionId === lot.orderId && pos.side === lot.side && pos.qty > EPS,
-        );
-        if (directPosition) {
-          openQty = directPosition.qty;
-          if (directPosition.openPrice > 0) entryPrice = directPosition.openPrice;
-          directPosition.qty = 0;
-        } else {
-          const fallbackPosition =
-            positionPool.find((pos) => pos.side === lot.side && pos.qty > EPS) || null;
-          // 当前持仓中不存在对应头寸，说明是窗口外开仓、窗口内平仓的遗留委托，不能当作持仓中
-          if (!fallbackPosition) continue;
-          const take = Math.min(openQty, fallbackPosition.qty);
-          fallbackPosition.qty = this.roundNumber(fallbackPosition.qty - take, 8);
-          openQty = this.roundNumber(take, 6);
-          if (fallbackPosition.openPrice > 0) entryPrice = fallbackPosition.openPrice;
-        }
-      }
-
-      const direction: 'long' | 'short' = lot.side === 'buy' ? 'long' : 'short';
-      const key = `${symbol}_${lot.orderId}_open`;
+    const current = positions.filter(
+      (p) => p.symbol.toUpperCase() === symbol && +p.qty > 0,
+    );
+    const sides = new Map(orders.map((o) => [o.orderId, o.side]));
+    const held = new Map<string, number>();
+    for (const pos of current) {
+      const id = idOf(pos.positionId);
+      if (!id || !(+pos.openPrice > 0)) throw Error('当前持仓缺少编号或开仓价');
+      const direct = sides.get(id) === pos.side;
+      const key = direct ? symbol + '_' + id + '_open' : symbol + '_pos_' + id;
+      if (direct) held.set(id, +pos.qty);
       trades.push({
         id: key,
         sourceOrderId: key,
         symbol,
-        direction,
-        entryPrice,
+        direction: pos.side === 'buy' ? 'long' : 'short',
+        entryPrice: +pos.openPrice,
         exitPrice: 0,
-        quantity: this.roundNumber(openQty, 6),
+        quantity: +pos.qty,
         profit: 0,
         profitPercent: 0,
         fee: 0,
         status: 'open',
-        entryOrderIds: [lot.orderId],
+        entryOrderIds: direct ? [id] : [],
         exitOrderId: '',
-        contractSize,
+        contractSize: contractSize || 1,
         commissionRate,
-        lastOrderId: this.toFiniteNumber(lot.orderId, 0),
+        lastOrderId: id,
       });
     }
-
-    if (positions) {
-      for (const pos of positionPool) {
-        if (pos.qty <= EPS) continue;
-        const direction: 'long' | 'short' = pos.side === 'buy' ? 'long' : 'short';
-        const key = `${symbol}_pos_${pos.positionId || 'open'}`;
+    const sorted = orders.map((o) => {
+      const id = o.orderId;
+      const qty = +o.cumExecQty > 0 ? +o.cumExecQty : +o.qty;
+      const rows = ledger.get(id) || [];
+      const open = matchLedger(rows, qty, false),
+        close = matchLedger(rows, qty, true);
+      const price = +(close?.closePrice || open?.openPrice || o.price);
+      if (!(qty > 0 && price > 0) || !['buy', 'sell'].includes(o.side))
+        throw Error('缺少有效成交数量、价格或方向');
+      return {
+        id,
+        side: o.side,
+        qty: qty - (held.get(id) || 0),
+        price,
+        open,
+        close,
+      };
+    });
+    // 仅在全部有可比较的时间时按时间排序，避免日期与精确时刻混排导致同日开平倒置。
+    const precise = sorted.every((o) =>
+      ['execution', 'ledger'].includes(times.get(o.id)?.source),
+    );
+    const key = (id: string) => {
+      const t = times.get(id)?.time || 0;
+      return precise ? t : new Date(t).setHours(0, 0, 0, 0);
+    };
+    sorted.sort((a, b) => key(a.id) - key(b.id) || compareIds(a.id, b.id));
+    const lots: typeof sorted = [];
+    for (const order of sorted) {
+      let remaining = order.qty,
+        closeIndex = 0;
+      if (
+        order.close &&
+        lots
+          .filter((l) => l.side !== order.side)
+          .reduce((n, l) => n + l.qty, 0) +
+          EPS <
+          remaining
+      ) {
+        throw Error('缺少对应开仓委托，请提前同步起始日期');
+      }
+      while (remaining > EPS && !order.open) {
+        const opposite = (lot: typeof order) =>
+          lot.side !== order.side && lot.qty > EPS;
+        let index = order.close
+          ? lots.findIndex(
+              (l) =>
+                opposite(l) &&
+                Math.abs(l.price - order.close.openPrice) < EPS &&
+                l.qty + EPS >= remaining,
+            )
+          : -1;
+        if (index < 0) index = lots.findIndex(opposite);
+        if (index < 0) break;
+        const lot = lots[index],
+          qty = Math.min(remaining, lot.qty);
+        const long = lot.side === 'buy';
+        // 一笔平仓委托对应多个开仓时，不把整笔结算金额重复记到各分笔。
+        const close = order.close;
+        const settled = settlement(close, lot.open, qty);
+        const entryPrice = +(close?.openPrice || lot.price);
+        const exitPrice = order.price;
+        if (!(contractSize > 0) || (!settled && !(fx > 0)))
+          throw Error('缺少有效合约乘数或汇率，已跳过该品种');
+        const fee = settled
+          ? settled.fee
+          : this.calcCommission(spec, qty, entryPrice * fx, contractSize);
+        const gross =
+          (exitPrice - entryPrice) * qty * contractSize * (long ? 1 : -1) * fx;
+        const profit = settled?.profit ?? this.roundNumber(gross - fee, 2);
+        const notional = entryPrice * qty * contractSize * (fx || 1);
+        const id = symbol + '_' + order.id + '_' + closeIndex++;
         trades.push({
-          id: key,
-          sourceOrderId: key,
+          id,
+          sourceOrderId: id,
           symbol,
-          direction,
-          entryPrice: pos.openPrice,
-          exitPrice: 0,
-          quantity: this.roundNumber(pos.qty, 6),
-          profit: 0,
-          profitPercent: 0,
-          fee: 0,
-          status: 'open',
-          entryOrderIds: [],
-          exitOrderId: '',
+          direction: long ? 'long' : 'short',
+          entryPrice,
+          exitPrice,
+          quantity: this.roundNumber(qty, 8),
+          profit,
+          gross: settled ? settled.gross : this.roundNumber(gross, 8),
+          profitPercent: this.roundNumber((profit / notional) * 100, 4),
+          fee,
+          status: 'closed',
+          entryOrderIds: [lot.id],
+          exitOrderId: order.id,
           contractSize,
           commissionRate,
-          lastOrderId: 0,
+          lastOrderId: order.id,
+          settlement: settled,
         });
+        remaining = this.roundNumber(remaining - qty, 8);
+        lot.qty = this.roundNumber(lot.qty - qty, 8);
+        if (lot.qty <= EPS) lots.splice(index, 1);
       }
+      if (remaining > EPS && !order.close)
+        lots.push({ ...order, qty: remaining });
     }
-
     return trades;
   }
 
-  private async loadOrderTimeCache(): Promise<Record<string, Record<string, number>>> {
-    if (this.orderTimeCache) return this.orderTimeCache;
-    let loaded: Record<string, Record<string, number>> = {};
-    try {
-      const raw = await getStoredValue(ORDER_TIME_CACHE_KEY);
-      const parsed = raw ? (JSON.parse(raw) as unknown) : null;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        loaded = parsed as Record<string, Record<string, number>>;
-      }
-    } catch {
-      loaded = {};
-    }
-    // 多个品种并发加载时共享同一个缓存对象，避免后加载的覆盖已有结果
-    if (!this.orderTimeCache) {
-      this.orderTimeCache = loaded;
-    }
-    return this.orderTimeCache;
-  }
-
-  private async saveOrderTimeCache() {
-    if (!this.orderTimeCache) return;
-    try {
-      await setStoredValue(ORDER_TIME_CACHE_KEY, JSON.stringify(this.orderTimeCache));
-    } catch {
-      // 忽略缓存写入失败
-    }
-  }
-
-  private async fetchWindowOrders(
-    symbol: string,
-    startTime: number,
-    endTime: number,
-    depth = 0,
-  ): Promise<IBitgetCfdHistoryOrder[]> {
-    // 单次 history-order 查询跨度不能超过 30 天，超出时先按 30 天切段再合并
-    if (endTime - startTime > MAX_QUERY_RANGE_MS) {
-      const splitAt = startTime + MAX_QUERY_RANGE_MS;
-      const left = await this.fetchWindowOrders(symbol, startTime, splitAt, depth + 1);
-      const right =
-        splitAt < endTime
-          ? await this.fetchWindowOrders(symbol, splitAt + 1, endTime, depth + 1)
-          : [];
-      const byOrderId = new Map<string, IBitgetCfdHistoryOrder>();
-      [...left, ...right].forEach((order) => byOrderId.set(String(order.orderId), order));
-      return Array.from(byOrderId.values());
-    }
-
-    const data = await this.request<{ list?: IBitgetCfdHistoryOrder[] } | null>(
-      'GET',
-      '/api/v3/cfd/trade/history-order',
-      {
-        query: { symbol, startTime, endTime, limit: ORDER_WINDOW_LIMIT },
-        context: `cfd/trade/history-order(${symbol})`,
-      },
-    );
-    const list = (data?.list || []).filter((order) => order && order.orderId);
-    // 首页返回条数可能超过 limit；达到阈值时拆分时间窗口，确保取到窗口内完整委托
+  async syncTrades(
+    query: ISyncBitgetTradesParams = {},
+  ): Promise<IFetchBitgetCfdTradesResponse> {
+    const days = query.days ?? 30,
+      endTime = Date.now();
+    const startTime = query.startTime ?? endTime - days * DAY;
     if (
-      list.length <= ORDER_WINDOW_LIMIT ||
-      endTime - startTime <= ORDER_TIME_PRECISION_MS ||
-      depth >= 18
-    ) {
-      return list;
-    }
-
-    const mid = Math.floor((startTime + endTime) / 2);
-    const left = await this.fetchWindowOrders(symbol, startTime, mid, depth + 1);
-    const right = await this.fetchWindowOrders(symbol, mid + 1, endTime, depth + 1);
-    const byId = new Map<string, IBitgetCfdHistoryOrder>();
-    [...left, ...right].forEach((order) => byId.set(String(order.orderId), order));
-    return Array.from(byId.values());
-  }
-
-  private async fetchWindowOrdersWithRetry(
-    symbol: string,
-    startTime: number,
-    endTime: number,
-    depth = 0,
-  ): Promise<IBitgetCfdHistoryOrder[]> {
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        return await this.fetchWindowOrders(symbol, startTime, endTime, depth);
-      } catch (error) {
-        lastError = error;
-        if (attempt < 2) {
-          // 手机网络抖动或限流时稍等后重试
-          await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
-        }
-      }
-    }
-    throw lastError;
-  }
-
-  private async resolveOrderTimes(
-    symbol: string,
-    windowStart: number,
-    windowEnd: number,
-    orders: IBitgetCfdHistoryOrder[],
-    cache: Record<string, number>,
-  ): Promise<number> {
-    const isResolved = (order: IBitgetCfdHistoryOrder) =>
-      typeof cache[String(order.orderId)] === 'number';
-    const pending = orders.filter((order) => !isResolved(order));
-    if (pending.length === 0) return 0;
-
-    const sorted = [...orders].sort(
-      (a, b) => this.toFiniteNumber(a.orderId, 0) - this.toFiniteNumber(b.orderId, 0),
-    );
-    const groups: Array<{ start: number; end: number; orders: IBitgetCfdHistoryOrder[] }> = [];
-    let currentGroup: IBitgetCfdHistoryOrder[] = [];
-    let lowerBound = windowStart;
-
-    const flushGroup = (upperBound: number) => {
-      if (currentGroup.length === 0) return;
-      const start = Math.min(lowerBound, upperBound);
-      const end = Math.max(lowerBound, upperBound);
-      groups.push({
-        start,
-        end: end > start ? end : start + 1,
-        orders: currentGroup,
-      });
-      currentGroup = [];
+      !Number.isFinite(startTime) ||
+      startTime >= endTime ||
+      endTime - startTime > MAX_LOOKBACK_MS
+    )
+      throw Error('同步起始时间必须在过去 90 天内');
+    const signal = query.signal;
+    let stopped = false;
+    const check = () => {
+      if (stopped || signal?.aborted) throw Error('已取消同步');
+      if (Date.now() - endTime > 180000)
+        throw Error('同步已超过 3 分钟，请缩短范围或指定品种重试');
     };
-
-    for (const order of sorted) {
-      const cachedTs = cache[String(order.orderId)];
-      if (typeof cachedTs === 'number' && Number.isFinite(cachedTs)) {
-        flushGroup(cachedTs);
-        lowerBound = cachedTs;
-      } else {
-        currentGroup.push(order);
-      }
-    }
-    flushGroup(windowEnd);
-
-    const queue: Array<{ start: number; end: number; orders: IBitgetCfdHistoryOrder[] }> = [];
-    let inflight = 0;
-    const waiters: Array<() => void> = [];
-    const notify = () => {
-      while (waiters.length > 0) {
-        const waiter = waiters.shift();
-        waiter?.();
-      }
+    const report = (message: string) => {
+      check();
+      query.onProgress?.(message);
     };
-    const enqueue = (task: { start: number; end: number; orders: IBitgetCfdHistoryOrder[] }) => {
-      if (task.orders.some((order) => !isResolved(order))) {
-        queue.push(task);
-        notify();
-      }
-    };
-    const takeTask = async () => {
-      while (true) {
-        if (queue.length > 0) return queue.shift() as (typeof queue)[number];
-        if (inflight === 0) return null;
-        await new Promise<void>((resolve) => waiters.push(resolve));
-      }
-    };
-
-    groups.forEach(enqueue);
-    if (queue.length === 0) return 0;
-
-    let resolvedCount = 0;
-    const worker = async () => {
-      while (true) {
-        const task = await takeTask();
-        if (!task) return;
-
-        inflight += 1;
+    report('读取品种规格与持仓');
+    const credentials = await this.credentialsProvider();
+    let ledgerPages = 0;
+    const read: ReadPage = async <T>(
+      path: string,
+      params: Record<string, string | number>,
+    ) => {
+      check();
+      if (path.endsWith('/financial-records'))
+        report('核对资金流水 · 第 ' + ++ledgerPages + ' 页');
+      for (let attempt = 0; ; attempt++) {
         try {
-          if (task.end - task.start <= ORDER_TIME_PRECISION_MS) {
-            const mid = Math.round((task.start + task.end) / 2);
-            for (const order of task.orders) {
-              const id = String(order.orderId);
-              if (typeof cache[id] !== 'number') {
-                cache[id] = mid;
-                resolvedCount += 1;
-              }
-            }
-            continue;
-          }
-
-          const mid = Math.floor((task.start + task.end) / 2);
-          let leftWindowOrders: IBitgetCfdHistoryOrder[];
-          try {
-            leftWindowOrders = await this.fetchWindowOrdersWithRetry(symbol, task.start, mid);
-          } catch {
-            // 单个时间区间重试后仍失败则跳过，不影响其他委托补全时间；未补全的委托下次同步会再试
-            continue;
-          }
-          const leftIds = new Set(leftWindowOrders.map((order) => String(order.orderId)));
-          const leftOrders = task.orders.filter((order) => leftIds.has(String(order.orderId)));
-          const rightOrders = task.orders.filter((order) => !leftIds.has(String(order.orderId)));
-          enqueue({ start: task.start, end: mid, orders: leftOrders });
-          enqueue({ start: mid + 1, end: task.end, orders: rightOrders });
-        } finally {
-          inflight -= 1;
-          notify();
+          const result = await this.request<T>('GET', path, {
+            query: params,
+            credentials,
+            check,
+            signal,
+          });
+          check();
+          return result;
+        } catch (e) {
+          check();
+          if (attempt || !(e instanceof RetryableError)) throw e;
+          await new Promise((resolve) => setTimeout(resolve, 650));
         }
       }
     };
-
-    const concurrency = Math.min(3, Math.max(1, pending.length));
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
-    return resolvedCount;
-  }
-
-  private async runWithRateLimit<T>(
-    items: T[],
-    concurrency: number,
-    minIntervalMs: number,
-    task: (item: T) => Promise<void>,
-  ): Promise<void> {
-    let nextIndex = 0;
-    let nextSlotAt = 0;
-    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-    const worker = async () => {
-      while (true) {
-        const index = nextIndex;
-        nextIndex += 1;
-        if (index >= items.length) return;
-
-        const slot = Math.max(Date.now(), nextSlotAt + minIntervalMs);
-        nextSlotAt = slot;
-        const wait = slot - Date.now();
-        if (wait > 0) {
-          await sleep(wait);
-        }
-
-        await task(items[index]);
-      }
-    };
-
-    const workerCount = Math.max(1, Math.min(concurrency, items.length));
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
-  }
-
-  async syncTrades(query: ISyncBitgetTradesParams = {}): Promise<IFetchBitgetCfdTradesResponse> {
-    const days = query.days ?? 30;
-    const endTime = Date.now();
-    const explicitStartTime =
-      typeof query.startTime === 'number' && Number.isFinite(query.startTime) && query.startTime > 0
-        ? Math.floor(query.startTime)
-        : null;
-
-    if (explicitStartTime !== null) {
-      if (explicitStartTime >= endTime) {
-        throw new Error('同步起始时间必须早于当前时间');
-      }
-      if (endTime - explicitStartTime > MAX_LOOKBACK_MS) {
-        throw new Error('Bitget 历史委托最多可回溯 90 天，请调整起始时间');
-      }
-    }
-
-    const startTime = explicitStartTime ?? endTime - days * 24 * 60 * 60 * 1000;
-
-    const specs = await this.getInstrumentSpecs();
-    const specMap = new Map(specs.map((spec) => [spec.symbol.toUpperCase(), spec]));
-
+    const specs = await read<IBitgetCfdInstrument[]>(
+      '/api/v3/cfd/account/instruments',
+      {},
+    );
+    if (!Array.isArray(specs) || !specs.length)
+      throw Error('没有可用的 Bitget 品种规格');
+    const specMap = new Map(specs.map((s) => [s.symbol.toUpperCase(), s]));
+    const positions = await read<IBitgetCfdPosition[]>(
+      '/api/v3/cfd/trade/current-positions',
+      {},
+    );
+    if (!Array.isArray(positions)) throw Error('持仓数据异常，已保留本机记录');
     const warnings: string[] = [];
     const errors: Array<{ symbol: string; message: string }> = [];
     const symbolsWithOrders: string[] = [];
     const items: IBitgetCfdSyncTrade[] = [];
-    let totalOrders = 0;
-    let positions: IBitgetCfdPosition[] | null = null;
-
+    let ledger = new Map<string, LedgerRow[]>();
     try {
-      const data = await this.request<IBitgetCfdPosition[] | null>(
-        'GET',
-        '/api/v3/cfd/trade/current-positions',
-        { context: 'cfd/trade/current-positions(sync)' },
-      );
-      positions = data || [];
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      warnings.push(`获取当前持仓失败，未平仓交易按历史委托配对结果展示: ${message}`);
+      ledger = await fetchLedger(read, startTime, endTime);
+    } catch (e) {
+      check();
+      warnings.push('资金流水不可用，' + (e as Error).message);
     }
-
     const requested = (query.symbols || '')
+      .toUpperCase()
       .split(',')
-      .map((item) => item.trim().toUpperCase())
+      .map((s) => s.trim())
       .filter(Boolean);
-    const defaultSymbols = specs
-      .filter((spec) => spec.enable === '2')
-      .map((spec) => spec.symbol.toUpperCase());
-    const positionSymbols = (positions || [])
-      .map((pos) => (pos?.symbol || '').toUpperCase())
-      .filter(Boolean);
-    const symbols =
-      requested.length > 0
-        ? Array.from(new Set([...requested, ...positionSymbols]))
-        : Array.from(new Set([...defaultSymbols, ...positionSymbols]));
-
-    let resolvedOrderTimes = 0;
-    let timeCacheDirty = false;
-
-    await this.runWithRateLimit(symbols, 3, 125, async (symbol) => {
-      try {
-        const orders = await this.fetchWindowOrdersWithRetry(symbol, startTime, endTime);
+    const activeSymbols = [
+      ...ledger.keys(),
+      ...positions.map((p) => p.symbol.toUpperCase()),
+    ];
+    const defaults = specs
+      .filter((s) => ['1', '2'].includes(String(s.enable)))
+      .map((s) => s.symbol.toUpperCase());
+    const symbols = [
+      ...new Set(
+        requested.length
+          ? query.onlyRequested
+            ? requested
+            : [...requested, ...activeSymbols]
+          : [...activeSymbols, ...defaults],
+      ),
+    ];
+    if (!symbols.length) throw Error('没有可同步的品种');
+    let index = 0,
+      done = 0,
+      totalOrders = 0,
+      resolvedOrderTimes = 0;
+    const worker = async () => {
+      while (index < symbols.length) {
+        check();
+        const symbol = symbols[index++];
         const spec = specMap.get(symbol);
-        const symbolTrades = this.pairSymbolOrders(symbol, spec, orders, positions);
-        if (symbolTrades.length === 0) return;
-
-        const timeCache = await this.loadOrderTimeCache();
-        const symbolTimes = (timeCache[symbol] ||= {});
-        const requiredOrderIds = new Set<string>();
-        symbolTrades.forEach((trade) => {
-          trade.entryOrderIds.forEach((orderId) => requiredOrderIds.add(orderId));
-          if (trade.exitOrderId) requiredOrderIds.add(trade.exitOrderId);
-        });
-        const requiredOrders = orders.filter((order) =>
-          requiredOrderIds.has(String(order.orderId)),
-        );
-
+        const progress = (stage: string) =>
+          report(
+            stage + ' · ' + symbol + ' · 已完成 ' + done + '/' + symbols.length,
+          );
+        progress('获取委托');
         try {
-          const resolved = await this.resolveOrderTimes(
-            symbol,
+          const orders = await fetchOrders(
+            read,
+            spec?.symbol || symbol,
             startTime,
             endTime,
-            requiredOrders,
-            symbolTimes,
           );
-          if (resolved > 0) {
-            resolvedOrderTimes += resolved;
-            timeCacheDirty = true;
+          totalOrders += orders.length;
+          const byId = new Map<string, LedgerRow[]>();
+          for (const row of ledger.get(symbol) || []) {
+            if (!byId.has(row.orderId)) byId.set(row.orderId, []);
+            byId.get(row.orderId).push(row);
+          }
+          const times: TimeMap = new Map();
+          const filled = orders.filter(
+            (o) => o.status === 'filled' || +o.cumExecQty > 0,
+          );
+          for (const order of filled) {
+            const id = order.orderId;
+            const rows = byId.get(id) || [];
+            const qty = +order.cumExecQty > 0 ? +order.cumExecQty : +order.qty;
+            const time =
+              directTime(
+                order,
+                rows.filter((r) => Math.abs(+r.qty - qty) < 1e-8),
+              ) || query.knownTimes?.get(symbol)?.get(id);
+            if (time) times.set(id, time);
+          }
+          if (times.size < filled.length) {
+            progress('按交易日核对');
+            const before = times.size;
+            await resolveDays(
+              read,
+              spec?.symbol || symbol,
+              startTime,
+              endTime,
+              filled.map((o) => o.orderId),
+              times,
+            );
+            resolvedOrderTimes += times.size - before;
+          }
+          const trades = this.pairSymbolOrders(
+            symbol,
+            spec,
+            filled,
+            positions,
+            byId,
+            times,
+          );
+          const taken = new Set(
+            trades.flatMap((t) => [...t.entryOrderIds, t.exitOrderId]),
+          );
+          if (filled.some((o) => !taken.has(o.orderId)))
+            warnings.push(symbol + ' 有未配对委托，请核对开仓日期');
+          if (trades.length) {
+            symbolsWithOrders.push(symbol);
+            for (const t of trades) {
+              const entry = times.get(t.entryOrderIds[0]);
+              const exit = times.get(t.exitOrderId);
+              t.entryTime = entry?.time;
+              t.entrySource = entry?.source;
+              t.exitTime = exit?.time;
+              t.exitSource = exit?.source;
+              items.push(t);
+            }
           }
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          warnings.push(`补全 ${symbol} 成交时间失败: ${message}`);
+          check();
+          const message = (error as Error).message;
+          if (
+            error instanceof RetryableError ||
+            /code=(4000[1-9]|4001[0-9]|4003[67]|4004[01])\b/.test(message)
+          )
+            throw error;
+          errors.push({ symbol, message });
         }
-
-        symbolTrades.forEach((trade) => {
-          const entryTimestamps = trade.entryOrderIds
-            .map((orderId) => symbolTimes[orderId])
-            .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
-          trade.entryTime = entryTimestamps.length > 0 ? Math.min(...entryTimestamps) : null;
-          const exitTimestamp = trade.exitOrderId ? symbolTimes[trade.exitOrderId] : undefined;
-          trade.exitTime =
-            typeof exitTimestamp === 'number' && Number.isFinite(exitTimestamp)
-              ? exitTimestamp
-              : null;
-        });
-
-        totalOrders += orders.length;
-        symbolsWithOrders.push(symbol);
-        if (!spec) {
-          warnings.push(`未找到 ${symbol} 的品种规格，盈亏按 contractSize=1、无手续费估算`);
-        }
-        items.push(...symbolTrades);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        errors.push({ symbol, message });
+        done++;
       }
-    });
-
-    if (timeCacheDirty) {
-      await this.saveOrderTimeCache();
+    };
+    try {
+      await Promise.all(
+        Array.from({ length: Math.min(3, symbols.length) }, worker),
+      );
+      check();
+    } finally {
+      stopped = true;
     }
-
-    items.sort((a, b) => b.lastOrderId - a.lastOrderId);
-    const missingTimeCount = items.filter((item) => typeof item.entryTime !== 'number').length;
-
+    items.sort(
+      (a, b) =>
+        (b.exitTime || b.entryTime || 0) - (a.exitTime || a.entryTime || 0) ||
+        compareIds(b.lastOrderId, a.lastOrderId),
+    );
+    const missingTimeCount = items.filter(
+      (t) => !t.entryTime || (t.status === 'closed' && !t.exitTime),
+    ).length;
+    const closed = items.filter((t) => t.status === 'closed');
+    const settled = closed.filter((t) => t.settlement).length;
+    const allocated = closed.filter((t) => t.settlement?.allocated).length;
+    const partial = closed.filter(
+      (t) => t.settlement && !t.settlement.entryMatched,
+    ).length;
+    if (partial) warnings.push(partial + ' 笔仅有平仓流水，未确认开仓费用');
+    if (allocated) warnings.push(allocated + ' 笔按平仓数量分摊同一笔流水');
+    if (!ledger.size && !warnings.length)
+      warnings.push('该时间段未取得可匹配的交易流水');
+    if (missingTimeCount) warnings.push(missingTimeCount + ' 笔缺少时间');
+    if (closed.length > settled)
+      warnings.push(
+        '未匹配唯一平仓流水的交易按委托估算，可能有价差或隔夜费用差异',
+      );
     return {
       items,
       range: { from: startTime, to: endTime },
       query: {
         days,
-        startTime: explicitStartTime,
+        startTime,
         symbolCount: symbols.length,
         symbols: requested,
       },
       diagnostics: {
         message:
-          items.length > 0
-            ? `扫描 ${symbols.length} 个品种，${symbolsWithOrders.length} 个品种有成交，共 ${totalOrders} 笔成交委托，配对出 ${items.length} 笔交易${
-                missingTimeCount === 0 ? '，成交时间已补全' : `，${missingTimeCount} 笔交易时间待补全`
-              }`
-            : `扫描 ${symbols.length} 个品种，未发现成交记录`,
+          '检查 ' +
+          symbols.length +
+          ' 个品种，' +
+          totalOrders +
+          ' 笔委托。平仓流水匹配 ' +
+          settled +
+          ' 笔，估算 ' +
+          (closed.length - settled) +
+          ' 笔。' +
+          (resolvedOrderTimes
+            ? '仅取得日期的委托 ' + resolvedOrderTimes + ' 笔。'
+            : ''),
         scannedSymbols: symbols.length,
         symbolsWithOrders,
         totalOrders,
         resolvedOrderTimes,
         missingTimeCount,
         warnings,
-        errors: errors.slice(0, 10),
+        errors,
       },
     };
   }

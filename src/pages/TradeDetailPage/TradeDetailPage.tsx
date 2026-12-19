@@ -25,10 +25,22 @@ export default function TradeDetailPage() {
   const edit = '/trades/' + encodeURIComponent(id) + '/edit';
   const done = closed(t),
     manual = t.source === 'manual';
-  const duration = Math.floor(
-    ((done ? +parseISO(t.exitDate) : Date.now()) - +parseISO(t.entryDate)) /
-      60000,
-  );
+  const ledger = t.bitget?.settlement;
+  const timeText = (v: string, source?: string) => {
+    if (!v) return '—';
+    if (source === 'day' || v.length === 10) return local(v) + ' · 仅日期';
+    const value = local(v, 'yyyy-MM-dd HH:mm:ss');
+    if (t.source !== 'bitget' || source === 'execution') return value;
+    return value + (source === 'ledger' ? ' · 流水' : ' · 估算');
+  };
+  const duration =
+    t.entryDate?.length === 10 || t.exitDate?.length === 10
+      ? NaN
+      : Math.floor(
+          ((done ? +parseISO(t.exitDate) : Date.now()) -
+            +parseISO(t.entryDate)) /
+            60000,
+        );
   const elapsed =
     duration >= 0
       ? (duration >= 1440 ? Math.floor(duration / 1440) + ' 天 ' : '') +
@@ -40,7 +52,12 @@ export default function TradeDetailPage() {
   async function remove() {
     if (
       !window.confirm(
-        '删除 ' + t.symbol + ' 的这笔交易及其复盘？此操作无法撤销。',
+        '删除 ' +
+          t.symbol +
+          ' 的这笔交易及其复盘？此操作无法撤销。' +
+          (manual
+            ? ''
+            : '下次自动同步可能重新导入交易，已删除的复盘无法恢复。'),
       )
     )
       return;
@@ -67,6 +84,15 @@ export default function TradeDetailPage() {
         ) : (
           <strong className="holding">尚未平仓</strong>
         )}
+        {done && t.source === 'bitget' && (
+          <small>
+            {ledger
+              ? ledger.allocated
+                ? '同一笔平仓流水按数量分摊'
+                : '按已匹配的 Bitget 流水计算'
+              : '估算盈亏 · 未核对平仓流水'}
+          </small>
+        )}
         <div className="pair">
           <Link className="secondaryBtn" to={edit}>
             <PencilLine />
@@ -91,9 +117,9 @@ export default function TradeDetailPage() {
         <h2>成交明细</h2>
         {[
           ['入场价格', number(t.entryPrice)],
-          ['入场时间', local(t.entryDate, 'yyyy-MM-dd HH:mm:ss')],
+          ['入场时间', timeText(t.entryDate, t.bitget?.entrySource)],
           ['出场价格', done ? number(t.exitPrice) : ''],
-          ['出场时间', local(t.exitDate, 'yyyy-MM-dd HH:mm:ss')],
+          ['出场时间', timeText(t.exitDate, t.bitget?.exitSource)],
           ['持仓时长', elapsed],
           ['数量', number(t.quantity)],
           ...(manual
@@ -109,6 +135,39 @@ export default function TradeDetailPage() {
           </div>
         ))}
       </section>
+      {done && t.source === 'bitget' && (
+        <section className="panel">
+          <h2>Bitget 盈亏核对</h2>
+          {(ledger
+            ? ([
+                ['已结盈亏（未扣费）', ledger.gross],
+                ['掉期费', ledger.swap],
+                ['手续费影响', t.fees != null ? -t.fees : undefined],
+                [
+                  '开仓余额变化（分摊）',
+                  ledger.entryMatched ? ledger.entryChange : undefined,
+                ],
+                ['平仓余额变化', ledger.closingChange],
+              ] as const)
+            : ([
+                ['估算毛盈亏', t.bitget?.gross],
+                ['估算开仓手续费', t.fees != null ? -t.fees : undefined],
+              ] as const)
+          ).map(([k, v]) => (
+            <div key={k} className="stat">
+              <small>{k}</small>
+              <b>{v == null ? '—' : money(v)}</b>
+            </div>
+          ))}
+          <small>
+            {ledger
+              ? ledger.entryMatched
+                ? '计入匹配到的开仓与平仓余额变化。'
+                : '仅计入平仓余额变化，未确认另收的开仓费用。'
+              : '按委托价、合约乘数和费率估算，可能与实际成交、汇率或隔夜费用有差异。'}
+          </small>
+        </section>
+      )}
       <section className="panel stack">
         <h2>交易复盘</h2>
         {[

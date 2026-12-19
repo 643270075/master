@@ -1,3 +1,4 @@
+import type { TimeSource, settlement } from './bitgetHistory';
 import { format, parseISO, subDays, startOfMonth, startOfYear } from 'date-fns';
 export interface Trade {
   id: string;
@@ -18,6 +19,12 @@ export interface Trade {
   tags?: string[];
   multiplier?: number;
   fees?: number;
+  bitget?: {
+    gross?: number;
+    entrySource?: TimeSource;
+    exitSource?: TimeSource;
+    settlement?: ReturnType<typeof settlement>;
+  };
   source?: 'manual' | 'gate' | 'bitget';
   sourceOrderId?: string;
 }
