@@ -1,0 +1,986 @@
+:root {
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --insetTop: env(safe-area-inset-top, 0px);
+  --insetBottom: env(safe-area-inset-bottom, 0px);
+  --pad: clamp(12px, 4vw, 24px);
+  --gap: 14px;
+  --ink: var(--foreground);
+  --sub: var(--muted-foreground);
+  --hair: 1px solid var(--border);
+  --pale: #eff5ff;
+  --raised: 0 1px 2px rgb(15 23 42 / 0.045);
+  color-scheme: light;
+  font:
+    15px/1.55 Inter,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  color: var(--ink);
+  background: var(--background);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+html {
+  scroll-padding-block: 78px 118px;
+  overscroll-behavior-y: none;
+}
+body {
+  margin: 0;
+}
+.journal {
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow-wrap: anywhere;
+}
+.journal * {
+  min-width: 0;
+}
+.journal svg {
+  flex-shrink: 0;
+}
+.journal .lucide {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.85;
+}
+.journal :is(a, button, summary, select) {
+  touch-action: manipulation;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s,
+    opacity 0.15s;
+}
+.journal :is(button, a, summary):active {
+  opacity: 0.72;
+}
+.journal :disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.journal :focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.journal h1 {
+  font-size: 20px;
+  letter-spacing: -0.6px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.journal h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.journal h2 svg {
+  color: var(--primary);
+}
+.journal b,
+.amount,
+.mono-number,
+.curve small,
+.cell,
+.monthNav,
+.tradeRow small,
+.tradeRow strong,
+.metrics b,
+.journal
+  :is(
+    input[type='number'],
+    input[inputmode='decimal'],
+    input[type='date'],
+    input[type='datetime-local']
+  ) {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+  font-weight: 500;
+}
+.journal b {
+  font-weight: 600;
+}
+.journal small,
+.hint,
+.muted {
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.journal .hint {
+  font-size: 13px;
+}
+.journal .gain {
+  color: #09813f;
+}
+.journal .loss,
+.journal .delete {
+  color: #c62828;
+}
+.journal main,
+.barInner,
+.dock > div {
+  max-width: 760px;
+  margin: auto;
+  padding-inline: var(--pad);
+  padding-left: max(var(--pad), env(safe-area-inset-left));
+  padding-right: max(var(--pad), env(safe-area-inset-right));
+}
+.journal main {
+  padding-block: var(--gap) calc(36px + var(--insetBottom));
+}
+.journal.hasTabs main {
+  padding-bottom: calc(104px + var(--insetBottom));
+}
+.appbar {
+  position: sticky;
+  top: 0;
+  padding-top: var(--insetTop);
+  z-index: 10;
+  background: var(--card);
+  border-bottom: var(--hair);
+}
+.barInner,
+.tools,
+.line,
+.stat,
+.tradeRow,
+.monthNav,
+.actions,
+.source,
+.iconBtn,
+.primaryBtn,
+.secondaryBtn,
+.textBtn,
+.shortcuts a,
+.search,
+.direction {
+  display: flex;
+  align-items: center;
+}
+.barInner {
+  min-height: 62px;
+  gap: 9px;
+}
+.mark {
+  width: 28px;
+  height: 28px;
+  color: var(--primary);
+}
+.tools {
+  margin-left: auto;
+  margin-right: -10px;
+}
+.journal .iconBtn,
+.monthNav button {
+  min-width: 44px;
+  min-height: 46px;
+  justify-content: center;
+  display: flex;
+  align-items: center;
+}
+.journal .iconBtn svg {
+  width: 21px;
+  height: 21px;
+}
+.barInner > .iconBtn {
+  margin-left: -12px;
+}
+.source {
+  position: relative;
+  color: var(--sub);
+  font-size: 13px;
+  gap: 2px;
+  white-space: nowrap;
+  min-height: 44px;
+}
+.source .lucide {
+  width: 15px;
+}
+.source select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+}
+.source:focus-within {
+  outline: 2px solid var(--primary);
+}
+.dock,
+.actions {
+  position: fixed;
+  inset: auto 0 0;
+  background: var(--card);
+  z-index: 12;
+  border-top: var(--hair);
+  padding-bottom: var(--insetBottom);
+  box-shadow: 0 -4px 14px rgb(15 23 42 / 0.025);
+}
+.dock > div {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  padding-inline: max(
+    4px,
+    env(safe-area-inset-left),
+    env(safe-area-inset-right)
+  );
+}
+.dock a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  line-height: 1.2;
+  font-size: 12px;
+  font-weight: 500;
+  min-height: 68px;
+  color: var(--sub);
+}
+.dock .lucide {
+  height: 23px;
+  width: 23px;
+}
+.dock a.active,
+.dock a.newTrade {
+  color: var(--primary);
+  font-weight: 650;
+}
+.dock a.active .lucide {
+  stroke-width: 2.4;
+}
+.dock .newTrade .lucide {
+  width: 46px;
+  height: 40px;
+  padding: 7px;
+  margin-top: -15px;
+  color: white;
+  background: var(--primary);
+  border-radius: 8px;
+  box-shadow: 0 3px 7px #2563eb30;
+}
+.journal main,
+.stack,
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+.editor {
+  width: 100%;
+  max-width: 672px;
+  margin: auto;
+}
+.journal .withActions {
+  padding-bottom: 100px;
+}
+.actions {
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px
+    max(
+      var(--pad),
+      calc((100% - 672px) / 2),
+      env(safe-area-inset-left),
+      env(safe-area-inset-right)
+    )
+    calc(10px + var(--insetBottom));
+}
+.actions b {
+  display: block;
+  font-size: 18px;
+}
+.actions button {
+  min-width: 118px;
+}
+.line,
+.stat {
+  justify-content: space-between;
+  gap: 8px;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.panel,
+.shortcuts a {
+  background: var(--card);
+  border: var(--hair);
+  border-radius: 2px;
+  padding: var(--pad);
+  box-shadow: var(--raised);
+}
+.panel > .line:first-child:has(.textBtn),
+.panel > .line:first-child:has(.monthNav) {
+  margin-top: -8px;
+}
+.primaryBtn,
+.secondaryBtn,
+.textBtn {
+  justify-content: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 550;
+  min-height: 46px;
+  border-radius: 2px;
+  line-height: 1.35;
+  text-align: center;
+  padding: 9px 14px;
+}
+.primaryBtn {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.secondaryBtn {
+  background: var(--card);
+  border: var(--hair);
+}
+.textBtn {
+  color: var(--primary);
+  padding: 4px 1px;
+  font-size: 13px;
+  min-height: 44px;
+  gap: 4px;
+}
+.textBtn .lucide {
+  width: 16px;
+}
+.welcome {
+  text-align: center;
+  padding: 16px var(--pad) 22px;
+}
+.welcome > svg {
+  display: block;
+  margin: auto;
+  width: 152px;
+}
+.welcome h2 {
+  justify-content: center;
+  font-size: 19px;
+  margin: 6px auto;
+}
+.welcome p {
+  font-size: 13px;
+  color: var(--sub);
+  margin-bottom: 20px;
+}
+.welcome .pair {
+  margin: auto;
+  max-width: 380px;
+}
+.shortcuts a {
+  padding: 10px 12px;
+  gap: 7px;
+  min-height: 52px;
+  font-weight: 500;
+  font-size: 14px;
+}
+.shortcuts svg:first-child {
+  color: var(--primary);
+}
+.shortcuts b {
+  margin-left: auto;
+  font-size: 17px;
+}
+.shortcuts svg:last-child {
+  width: 15px;
+  color: var(--sub);
+}
+.summary {
+  border-top: 2px solid #9ca3af;
+}
+.summary.positive {
+  border-top-color: var(--success);
+}
+.summary.negative {
+  border-top-color: var(--destructive);
+}
+.summary > .line > small:first-child {
+  font-size: 14px;
+  font-weight: 500;
+}
+.amount {
+  font-size: clamp(26px, 8.5vw, 36px);
+  line-height: 1.35;
+  letter-spacing: -0.05em;
+  font-weight: 600;
+  transition: color 0.3s;
+}
+.summary .amount {
+  margin: 4px 0;
+}
+.monthNav {
+  font-size: 13px;
+  margin-right: -12px;
+}
+.monthNav button:nth-child(2) {
+  min-width: 0;
+}
+.curve {
+  margin-top: 12px;
+  touch-action: pan-y;
+  user-select: none;
+}
+.curve svg {
+  width: 100%;
+  height: 99px;
+  pointer-events: none;
+}
+.curve small {
+  font-size: 11px;
+}
+.metrics {
+  border-top: var(--hair);
+  padding-top: 14px;
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  text-align: center;
+}
+.metrics div + div {
+  border-left: var(--hair);
+}
+.metrics b {
+  display: block;
+  font-size: 17px;
+  margin-top: 3px;
+}
+.metrics small {
+  font-size: 13px;
+}
+.heat {
+  padding-bottom: 4px;
+}
+.calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 14px -5px 8px;
+  text-align: center;
+}
+.calendar > small {
+  padding-bottom: 4px;
+}
+.cell {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-height: 46px;
+  font-size: 13px;
+  border-radius: 2px;
+  background: #f6f8fb;
+  line-height: 1.3;
+}
+.cell small {
+  font-size: clamp(9px, 2.7vw, 12px);
+  color: inherit;
+  line-height: 1.3;
+}
+.cell small:empty {
+  display: none;
+}
+.cell.current {
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+  font-weight: 700;
+}
+.cell.future {
+  background: transparent;
+  color: #8993a3;
+}
+.cell.gain,
+.direction.up,
+.directionTabs button:first-child[aria-pressed='true'] {
+  background: #e2f7e9;
+  color: #096a36;
+}
+.cell.loss,
+.direction.down,
+.directionTabs button:last-child[aria-pressed='true'] {
+  background: #feebeb;
+  color: #ad2424;
+}
+.foot {
+  border-top: var(--hair);
+}
+.blank {
+  text-align: center;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 12px;
+  padding: 32px 10px;
+  color: var(--sub);
+  font-size: 14px;
+}
+.blank svg {
+  color: #8796ac;
+}
+.blank strong {
+  font-weight: 500;
+}
+.blank .primaryBtn {
+  color: white;
+}
+.grow {
+  flex: 1;
+}
+.end {
+  text-align: right;
+}
+.tradeRow {
+  min-height: 74px;
+  padding: 12px 0;
+  gap: 10px;
+  border-bottom: var(--hair);
+}
+.tradeRow:last-child,
+.stat:last-child {
+  border-bottom: 0;
+}
+.tradeRow .grow {
+  display: grid;
+  gap: 3px;
+}
+.tradeRow strong,
+.tradeRow .grow small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tradeRow strong {
+  font-weight: 650;
+  font-size: 16px;
+}
+.tradeRow b {
+  font-size: 16px;
+}
+.tradeRow .end {
+  max-width: 52%;
+}
+.tradeRow .end small {
+  display: block;
+  margin-top: 3px;
+}
+.tradeRow > .lucide {
+  width: 15px;
+}
+.direction {
+  flex-direction: column;
+  gap: 1px;
+  justify-content: center;
+  width: 34px;
+  min-height: 43px;
+  line-height: 1.15;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 16px;
+}
+.direction svg {
+  width: 16px;
+  height: 16px;
+}
+.holding {
+  display: inline-flex;
+  align-self: start;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: #fef3c7;
+  font-size: 12px;
+  color: #85450b;
+}
+.groupTitle {
+  border-bottom: var(--hair);
+}
+.stat {
+  border-bottom: var(--hair);
+  min-height: 48px;
+  padding-block: 10px;
+  gap: 12px;
+}
+.stat b {
+  text-align: right;
+  font-size: 14px;
+}
+.stat small {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+.note {
+  white-space: pre-wrap;
+  line-height: 1.75;
+  margin-top: 3px;
+}
+
+.journal main label {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.55;
+}
+.journal main :is(input, textarea, select) {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-height: 48px;
+  line-height: 1.4;
+  margin-top: 6px;
+  border: var(--hair);
+  border-radius: 2px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 16px;
+  padding: 10px 11px;
+  box-shadow: none;
+  scroll-margin-block: 14px;
+}
+.journal main input.password {
+  padding-right: 46px;
+}
+.journal main .relative button {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  right: 2px;
+}
+.journal main :is(input, textarea)::placeholder {
+  color: #798495;
+  font-family: Inter, sans-serif;
+  font-size: 14px;
+  letter-spacing: normal;
+}
+.journal main textarea {
+  resize: vertical;
+  line-height: 1.6;
+}
+.journal main :is(input, textarea, select):focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.journal main input:is([type='date'], [type='datetime-local']) {
+  font-size: 14px;
+  padding-inline: 8px;
+}
+.journal main .search {
+  position: relative;
+  display: flex;
+}
+.search .lucide {
+  position: absolute;
+  left: 11px;
+  color: var(--sub);
+}
+.journal main .search input {
+  padding-left: 38px;
+  margin: 0;
+}
+.segments {
+  display: flex;
+  padding: 3px;
+  background: var(--accent);
+  border-radius: 4px;
+  gap: 3px;
+}
+.segments button {
+  flex: 1;
+  min-height: 42px;
+  border-radius: 2px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--sub);
+}
+.segments [aria-pressed='true'] {
+  color: var(--primary);
+  background: var(--card);
+  font-weight: 600;
+  box-shadow: 0 1px 3px #102e5620;
+}
+.chips {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.chips button {
+  background: var(--accent);
+  padding: 6px 12px;
+  min-height: 40px;
+  border-radius: 24px;
+  font-size: 13px;
+  border: 1px solid transparent;
+}
+.chips [aria-pressed='true'] {
+  background: var(--pale);
+  color: #144fce;
+  border-color: #aac5fa;
+}
+.journal main .dayPicker input {
+  flex: 1;
+  margin: 0;
+  text-align: center;
+  padding: 6px;
+}
+.dayPicker .textBtn {
+  flex-shrink: 0;
+}
+.journal summary {
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 550;
+  padding: 12px 0;
+}
+.journal details[open] summary {
+  color: var(--primary);
+}
+.journal details p {
+  margin-block: 10px;
+}
+.journal details .pair {
+  margin-bottom: 10px;
+}
+.journal .breakdown {
+  border-bottom: var(--hair);
+}
+.breakdown summary {
+  display: block;
+}
+.breakdown summary::-webkit-details-marker {
+  display: none;
+}
+.breakdown summary small:after {
+  content: '＋';
+  float: right;
+}
+.breakdown[open] summary small:after {
+  content: '−';
+}
+.bar {
+  height: 6px;
+  border-radius: 1px;
+  background: var(--accent);
+  margin: 10px 0;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  background: #a6b0bd;
+}
+.bar i.gain {
+  background: var(--success);
+}
+.bar i.loss {
+  background: var(--destructive);
+}
+.trend {
+  display: grid;
+  grid-template-columns: 1fr 0.85fr 0.8fr 1.4fr;
+  align-items: center;
+  text-align: right;
+  font-size: 13px;
+  gap: 12px 5px;
+}
+.trend > small:first-child,
+.trend b:first-child {
+  text-align: left;
+}
+.bin {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: 42% 1fr auto;
+  font-size: 13px;
+}
+@media (hover: hover) {
+  .primaryBtn:hover {
+    background: #1c53cf;
+  }
+  .secondaryBtn:hover,
+  .tradeRow:hover,
+  .iconBtn:hover,
+  .shortcuts a:hover,
+  .monthNav button:hover {
+    background: var(--accent);
+  }
+  .textBtn:hover {
+    text-decoration: underline;
+  }
+  .cell:hover {
+    outline: 1px solid var(--primary);
+  }
+}
+@media (max-width: 380px) {
+  :root {
+    --pad: 12px;
+    --gap: 12px;
+  }
+  .barInner {
+    gap: 6px;
+  }
+  .barInner h1 {
+    font-size: 18px;
+  }
+  .mark {
+    width: 23px;
+  }
+  .source {
+    font-size: 12px;
+  }
+  .tools {
+    margin-right: -6px;
+  }
+  .journal .tools .iconBtn {
+    min-width: 40px;
+  }
+  .calendar {
+    gap: 2px;
+  }
+  .monthNav button {
+    min-width: 38px;
+  }
+  .summary > .line > small:first-child {
+    font-size: 12px;
+  }
+  .monthNav {
+    font-size: 12px;
+    margin-right: -8px;
+  }
+  .journal main input[type='date'] {
+    padding-inline: 3px;
+    font-size: 13px;
+  }
+  .tradeRow {
+    gap: 7px;
+  }
+  .tradeRow b {
+    font-size: 14px;
+  }
+  .tradeRow .end small {
+    font-size: 11px;
+  }
+  .shortcuts a {
+    gap: 5px;
+    padding-inline: 9px;
+  }
+  .pair {
+    gap: 8px;
+  }
+  .primaryBtn,
+  .secondaryBtn {
+    padding-inline: 8px;
+  }
+  .chips button {
+    padding-inline: 9px;
+  }
+  .trend {
+    font-size: 11px;
+  }
+}
+@media (max-width: 339px) {
+  .mark {
+    display: none;
+  }
+  .barInner {
+    gap: 4px;
+  }
+  .journal h1 {
+    font-size: 17px;
+  }
+  .journal .tools .iconBtn {
+    min-width: 38px;
+  }
+  .calendar {
+    margin-inline: -8px;
+  }
+  .shortcuts a {
+    padding: 7px;
+    font-size: 13px;
+  }
+  .segments button {
+    font-size: 13px;
+  }
+  .monthNav button {
+    min-width: 32px;
+  }
+  .dayPicker {
+    gap: 2px;
+  }
+  .dayPicker .iconBtn {
+    min-width: 36px;
+  }
+  .journal .dayPicker input {
+    font-size: 12px;
+  }
+  .tradeRow > .lucide {
+    display: none;
+  }
+}
+@media (min-width: 900px) {
+  .journal main,
+  .barInner,
+  .dock > div {
+    max-width: 1024px;
+  }
+  .dashboard {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 22px;
+  }
+  .dock > div {
+    max-width: 680px;
+  }
+  .journal main {
+    padding-block-start: 24px;
+  }
+}
+@media (max-height: 520px) {
+  .barInner {
+    min-height: 46px;
+  }
+  .appbar {
+    position: static;
+  }
+  .dock a {
+    min-height: 54px;
+  }
+  .dock .newTrade .lucide {
+    margin-top: -6px;
+    height: 32px;
+  }
+  .journal main:focus-within + .dock {
+    display: none;
+  }
+  .actions {
+    position: static;
+    box-shadow: none;
+    padding-inline: 12px;
+  }
+  .journal .withActions {
+    padding-bottom: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .journal * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+[data-sonner-toaster],
+[data-sonner-toast] {
+  pointer-events: none !important;
+}
+
+.dailyNote {
+  gap: 11px;
+}
+.journal main .dailyNote textarea {
+  line-height: 1.45;
+  padding: 8px 11px;
+}

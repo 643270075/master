@@ -12,7 +12,9 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 };
 
-const isTradeRecordLike = (value: unknown): value is Record<string, unknown> => {
+const isTradeRecordLike = (
+  value: unknown,
+): value is Record<string, unknown> => {
   if (!isPlainObject(value)) return false;
   return typeof value.id === 'string' && typeof value.symbol === 'string';
 };
@@ -24,7 +26,10 @@ const toNumber = (value: unknown, fallback = 0) => {
 
 const normalizeTags = (value: unknown) => {
   if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  return value.filter(
+    (item): item is string =>
+      typeof item === 'string' && item.trim().length > 0,
+  );
 };
 
 const normalizeDirection = (value: unknown): 'long' | 'short' => {
@@ -35,11 +40,18 @@ const normalizeStatus = (value: unknown): 'open' | 'closed' => {
   return value === 'open' ? 'open' : 'closed';
 };
 
-const resolveTradeSource = (value: Record<string, unknown>): 'manual' | 'gate' | 'bitget' => {
+const resolveTradeSource = (
+  value: Record<string, unknown>,
+): 'manual' | 'gate' | 'bitget' => {
   if (value.source === 'gate' || value.source === 'bitget') return value.source;
   if (typeof value.id === 'string') {
     if (value.id.startsWith('gate_')) return 'gate';
     if (value.id.startsWith('bitget_')) return 'bitget';
+  }
+  if (value.source !== 'manual') {
+    const tags = normalizeTags(value.tags);
+    if (tags.includes('gate')) return 'gate';
+    if (tags.includes('bitget')) return 'bitget';
   }
   return 'manual';
 };
@@ -47,14 +59,21 @@ const resolveTradeSource = (value: Record<string, unknown>): 'manual' | 'gate' |
 const sanitizeTradeRecord = (value: Record<string, unknown>) => {
   const tags = normalizeTags(value.tags);
   const source = resolveTradeSource(value);
-  const tagPrefix = source === 'bitget' ? 'bitget-order-' : source === 'gate' ? 'gate-order-' : '';
+  const tagPrefix =
+    source === 'bitget'
+      ? 'bitget-order-'
+      : source === 'gate'
+        ? 'gate-order-'
+        : '';
   const rawSourceOrderId =
     typeof value.sourceOrderId === 'string' ? value.sourceOrderId.trim() : '';
   const tagSourceOrderId = tagPrefix
-    ? tags.find((tag) => tag.startsWith(tagPrefix))?.slice(tagPrefix.length) || ''
+    ? tags.find((tag) => tag.startsWith(tagPrefix))?.slice(tagPrefix.length) ||
+      ''
     : '';
 
   return {
+    ...value,
     id: value.id as string,
     symbol: value.symbol as string,
     direction: normalizeDirection(value.direction),
@@ -97,7 +116,11 @@ const mergeDuplicateRecord = (
       merged[field] = next;
     }
   });
-  if (merged.source === 'manual' && incoming.source && incoming.source !== 'manual') {
+  if (
+    merged.source === 'manual' &&
+    incoming.source &&
+    incoming.source !== 'manual'
+  ) {
     merged.source = incoming.source;
   }
   merged.tags = Array.from(
@@ -114,8 +137,8 @@ const normalizeTradeRecords = <T = unknown>(input: unknown): T[] => {
   const normalized: T[] = [];
   const indexById = new Map<string, number>();
 
-  while (queue.length > 0) {
-    const current = queue.shift();
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const current = queue[cursor];
     if (Array.isArray(current)) {
       queue.push(...current);
       continue;
@@ -128,7 +151,10 @@ const normalizeTradeRecords = <T = unknown>(input: unknown): T[] => {
         normalized.push(sanitized as T);
       } else {
         const existing = normalized[existingIndex] as Record<string, unknown>;
-        normalized[existingIndex] = mergeDuplicateRecord(existing, sanitized) as T;
+        normalized[existingIndex] = mergeDuplicateRecord(
+          existing,
+          sanitized,
+        ) as T;
       }
     }
   }
@@ -157,32 +183,25 @@ export const writeCachedTradeRecords = <T = unknown>(records: T[]) => {
 };
 
 export const loadTradeRecords = async <T = unknown>() => {
-  try {
-    const raw = await getStoredValue(RECORDS_STORE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as ITradeRecordsPayload<unknown> | unknown[] | null;
-      const list = Array.isArray(parsed)
-        ? parsed
-        : parsed && typeof parsed === 'object' && 'items' in parsed
-          ? parsed.items
-          : [];
-      const stored = normalizeTradeRecords<T>(list);
-      writeCachedTradeRecords(stored);
-      return stored;
-    }
-  } catch {
-    // 读取本地存储失败时回退 sessionStorage 缓存
+  const raw = await getStoredValue(RECORDS_STORE_KEY);
+  if (raw === null) return readCachedTradeRecords<T>();
+  const parsed = JSON.parse(raw);
+  const items = Array.isArray(parsed) ? parsed : parsed?.items;
+  if (!Array.isArray(items) || !items.flat(Infinity).every(isTradeRecordLike)) {
+    throw new Error('本地记录格式异常，已暂停写入');
   }
-  return readCachedTradeRecords<T>();
+  const stored = normalizeTradeRecords<T>(items);
+  writeCachedTradeRecords(stored);
+  return stored;
 };
 
 export const saveTradeRecords = async <T = unknown>(records: T[]) => {
   const normalized = normalizeTradeRecords<T>(records);
-  writeCachedTradeRecords(normalized);
   const payload: ITradeRecordsPayload<T> = {
     items: normalized,
     updatedAt: new Date().toISOString(),
   };
   await setStoredValue(RECORDS_STORE_KEY, JSON.stringify(payload));
+  writeCachedTradeRecords(normalized);
   return normalized;
 };

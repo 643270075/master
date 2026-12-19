@@ -1,6 +1,10 @@
 import React from 'react';
 import { Route, Routes } from 'react-router-dom';
 
+import ReviewPage from './pages/ReviewPage';
+import SyncPage from './pages/SyncPage';
+import { JournalProvider } from './lib/JournalProvider';
+import { TradeSourceProvider } from './lib/tradeSource';
 import Layout from './components/Layout';
 import NotFound from './pages/NotFound/NotFound';
 import DashboardPage from './pages/DashboardPage/DashboardPage';
@@ -13,19 +17,25 @@ import SettingsPage from './pages/SettingsPage/SettingsPage';
 
 const RoutesComponent = () => {
   return (
-    <Routes>
-      <Route element={<Layout />}>
-        <Route index element={<DashboardPage />} />
-        <Route path="/trades" element={<TradesPage />} />
-        <Route path="/trades/new" element={<TradeFormPage />} />
-        <Route path="/trades/:id/edit" element={<TradeFormPage />} />
-        <Route path="/trades/:id" element={<TradeDetailPage />} />
-        <Route path="/analysis" element={<AnalysisPage />} />
-        <Route path="/position-sizing" element={<PositionSizingPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-      </Route>
-      <Route path="*" element={<NotFound />} />
-    </Routes>
+    <TradeSourceProvider>
+      <JournalProvider>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="/review" element={<ReviewPage />} />
+            <Route path="/sync" element={<SyncPage />} />
+            <Route index element={<DashboardPage />} />
+            <Route path="/trades" element={<TradesPage />} />
+            <Route path="/trades/new" element={<TradeFormPage />} />
+            <Route path="/trades/:id/edit" element={<TradeFormPage />} />
+            <Route path="/trades/:id" element={<TradeDetailPage />} />
+            <Route path="/analysis" element={<AnalysisPage />} />
+            <Route path="/position-sizing" element={<PositionSizingPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Route>
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </JournalProvider>
+    </TradeSourceProvider>
   );
 };
 

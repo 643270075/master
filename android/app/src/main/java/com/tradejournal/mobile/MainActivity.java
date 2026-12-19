@@ -4,6 +4,8 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
 
+import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.WindowCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -18,9 +20,10 @@ public class MainActivity extends BridgeActivity {
 
         // Android 15 (targetSdk 35) 默认启用 edge-to-edge，内容会延伸到状态栏下面。
         // 这里给根内容视图加上系统栏/输入法安全边距，避免标题和按钮被状态栏或底部导航条遮挡。
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        getWindow().getDecorView().setBackgroundColor(Color.parseColor("#F7F8FA"));
+        getWindow().getDecorView().setBackgroundColor(Color.parseColor("#FFFFFF"));
 
         WindowInsetsControllerCompat controller =
             new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
@@ -38,5 +41,17 @@ public class MainActivity extends BridgeActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         ViewCompat.requestApplyInsets(content);
+
+        // Route back gestures through the WebView's hash history first.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (getBridge() != null && getBridge().getWebView().canGoBack()) {
+                    getBridge().getWebView().goBack();
+                } else {
+                    moveTaskToBack(true);
+                }
+            }
+        });
     }
 }

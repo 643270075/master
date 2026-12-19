@@ -10,7 +10,16 @@ const MainApp = () => {
   return (
     <HashRouter>
       <RoutesComponent />
-      {createPortal(<Toaster />, document.body)}
+      {createPortal(
+        <Toaster
+          duration={2100}
+          visibleToasts={1}
+          position="bottom-center"
+          mobileOffset={{ bottom: 104 }}
+          offset={104}
+        />,
+        document.body,
+      )}
     </HashRouter>
   );
 };

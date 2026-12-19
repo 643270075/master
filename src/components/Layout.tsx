@@ -1,203 +1,132 @@
-import { Outlet, Link, useLocation } from 'react-router-dom';
+import { useLayoutEffect, useRef } from 'react';
 import {
-  SidebarProvider,
-  Sidebar,
-  SidebarHeader,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarMenu,
-  SidebarMenuItem,
-  SidebarMenuButton,
-  SidebarTrigger,
-} from '@/components/ui/sidebar';
+  Outlet,
+  Link,
+  NavLink,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+} from 'react-router-dom';
 import {
-  LayoutDashboardIcon,
-  ListIcon,
-  BarChart3Icon,
-  CalculatorIcon,
-  SettingsIcon,
-  TrendingUpIcon,
-  UserIcon,
+  LayoutDashboard,
+  BookOpenText,
+  Plus,
+  NotebookPen,
+  ChartNoAxesCombined,
+  Calculator,
+  RefreshCw,
+  Settings,
+  ChevronLeft,
 } from 'lucide-react';
-import type { CSSProperties } from 'react';
-import { useEffect } from 'react';
-import { TradeSourceProvider, useTradeSourceView, type TradeSourceView } from '@/lib/tradeSource';
+import { Source } from './JournalUI';
 
-const navItems = [
-  { path: '/', label: '交易看板', shortLabel: '看板', icon: LayoutDashboardIcon },
-  { path: '/trades', label: '交易记录', shortLabel: '记录', icon: ListIcon },
-  { path: '/analysis', label: '复盘分析', shortLabel: '分析', icon: BarChart3Icon },
-  { path: '/position-sizing', label: '仓位计算', shortLabel: '仓位', icon: CalculatorIcon },
-  { path: '/settings', label: '设置', shortLabel: '设置', icon: SettingsIcon },
+const tabs = [
+  { path: '/', label: '看板', Icon: LayoutDashboard },
+  { path: '/trades', label: '交易', Icon: BookOpenText },
+  { path: '/trades/new', label: '记一笔', Icon: Plus },
+  { path: '/review', label: '复盘', Icon: NotebookPen },
+  { path: '/analysis', label: '分析', Icon: ChartNoAxesCombined },
 ];
-
-const sourceViewOptions: Array<{ value: TradeSourceView; label: string; hint: string }> = [
-  { value: 'bitget', label: 'Bitget', hint: '只看 Bitget 模拟盘记录' },
-  { value: 'gate', label: 'Gate', hint: '只看 Gate 记录' },
-  { value: 'all', label: '全部', hint: '显示全部来源（含手动记录）' },
-];
-
-const LayoutContent = () => {
-  const { pathname } = useLocation();
-  const { sourceView, setSourceView } = useTradeSourceView();
-
+const titles = {
+  '/': '交易复盘',
+  '/trades': '交易记录',
+  '/trades/new': '记一笔',
+  '/review': '复盘日记',
+  '/analysis': '表现分析',
+  '/position-sizing': '仓位计算',
+  '/settings': '设置',
+  '/sync': '同步交易',
+};
+const positions = new Map<string, number>();
+export default function Layout() {
+  const { pathname: path, key, search } = useLocation();
+  const action = useNavigationType();
+  const nav = useNavigate();
+  const main = tabs.some((t) => t.path === path && t.Icon !== Plus);
+  const title =
+    titles[path] ||
+    (path.endsWith('/edit')
+      ? search.includes('review=1')
+        ? '写复盘'
+        : search.includes('close=1')
+          ? '记录平仓'
+          : '编辑交易'
+      : '交易详情');
+  const lastPath = useRef(path);
+  useLayoutEffect(() => {
+    document.title = title;
+    if (action !== 'REPLACE' || lastPath.current !== path)
+      window.scrollTo(0, action === 'POP' ? positions.get(key) || 0 : 0);
+    lastPath.current = path;
+    return () => {
+      positions.set(key, window.scrollY);
+      if (positions.size > 80) positions.delete(positions.keys().next().value);
+    };
+  }, [path, key]);
+  const back = () => {
+    if (history.state?.idx > 0) nav(-1);
+    else nav(path.startsWith('/trades/') ? '/trades' : '/', { replace: true });
+  };
   return (
-    <>
-      <Sidebar
-        collapsible="icon"
-        style={
-          {
-            '--sidebar': 'hsl(222 47% 11%)',
-            '--sidebar-foreground': 'hsl(0 0% 95%)',
-            '--sidebar-primary': 'hsl(221 83% 53%)',
-            '--sidebar-primary-foreground': 'hsl(0 0% 100%)',
-            '--sidebar-accent': 'hsl(222 40% 18%)',
-            '--sidebar-accent-foreground': 'hsl(0 0% 95%)',
-            '--sidebar-border': 'hsl(222 30% 20%)',
-            '--sidebar-ring': 'hsl(221 83% 53%)',
-          } as CSSProperties
-        }
-      >
-        <SidebarHeader>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton size="lg" asChild>
-                <Link to="/">
-                  <div className="flex aspect-square size-8 items-center justify-center rounded-sm bg-primary text-primary-foreground">
-                    <TrendingUpIcon className="size-4" />
-                  </div>
-                  <div className="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden">
-                    <span className="truncate font-semibold">交易复盘</span>
-                    <span className="truncate text-xs text-sidebar-foreground/70">Trade Journal</span>
-                  </div>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarHeader>
-
-        <SidebarContent>
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {navItems.map((item) => (
-                  <SidebarMenuItem key={item.path}>
-                    <SidebarMenuButton asChild isActive={pathname === item.path}>
-                      <Link to={item.path}>
-                        <item.icon className="size-4" />
-                        <span>{item.label}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        </SidebarContent>
-
-        <SidebarFooter>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton disabled>
-                <UserIcon className="size-4" />
-                <span className="truncate">本机模式</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarFooter>
-      </Sidebar>
-
-      <main className="min-w-0 flex-1 px-4 pb-24 pt-3 sm:px-6 sm:py-8 md:pb-8">
-        <header className="mb-4 flex items-center justify-between gap-2 sm:mb-6">
-          <div className="flex min-w-0 items-center gap-2">
-            <SidebarTrigger className="hidden md:inline-flex" />
-            <div className="flex items-center gap-2 md:hidden">
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
-                <TrendingUpIcon className="size-4" />
-              </div>
-              <span className="truncate text-base font-bold text-foreground">交易复盘</span>
-            </div>
+    <div className={'journal ' + (main ? 'hasTabs' : 'subpage')}>
+      <header className="appbar">
+        <div className="barInner">
+          {!main ? (
+            <button className="iconBtn" aria-label="返回" onClick={back}>
+              <ChevronLeft />
+            </button>
+          ) : path === '/' ? (
+            <svg className="mark" viewBox="0 0 32 32" aria-hidden="true">
+              <rect width="32" height="32" rx="6" fill="currentColor" />
+              <path d="M7 22V15m9 10V10m9 7V6" stroke="white" strokeWidth="2" />
+              <path d="M7 20v-4m9 5v-8m9 2V9" stroke="white" strokeWidth="5" />
+            </svg>
+          ) : null}
+          <h1>{title}</h1>
+          {main && <Source />}
+          <div className="tools">
+            {(main || path === '/trades/new') && (
+              <Link
+                className="iconBtn"
+                aria-label="仓位计算"
+                to="/position-sizing"
+              >
+                <Calculator />
+              </Link>
+            )}
+            {main && (
+              <Link className="iconBtn" aria-label="同步交易" to="/sync">
+                <RefreshCw />
+              </Link>
+            )}
+            {(main || path === '/sync') && (
+              <Link className="iconBtn" aria-label="设置" to="/settings">
+                <Settings />
+              </Link>
+            )}
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="hidden text-xs text-muted-foreground sm:inline">数据来源</span>
-            <div
-              className="flex items-center rounded-sm border border-border bg-card p-0.5 shadow-sm"
-              role="group"
-              aria-label="数据来源切换"
-            >
-              {sourceViewOptions.map((option) => {
-                const active = sourceView === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    title={option.hint}
-                    onClick={() => setSourceView(option.value)}
-                    className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary sm:px-3 ${
-                      active
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </header>
+        </div>
+      </header>
+      <main key={path}>
         <Outlet />
       </main>
-
-      {/* 手机端底部导航 */}
-      <nav
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:hidden"
-        aria-label="底部导航"
-      >
-        <div className="grid grid-cols-5">
-          {navItems.map((item) => {
-            const active = pathname === item.path;
-            return (
-              <Link
-                key={item.path}
-                to={item.path}
-                aria-current={active ? 'page' : undefined}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-2.5 text-[11px] font-medium transition-colors ${
-                  active ? 'text-primary' : 'text-muted-foreground active:text-foreground'
-                }`}
+      {main && (
+        <nav aria-label="主导航" className="dock">
+          <div>
+            {tabs.map(({ path, label, Icon }) => (
+              <NavLink
+                key={path}
+                to={path}
+                end
+                className={Icon === Plus ? 'newTrade' : ''}
               >
-                <span
-                  className={`absolute top-0 h-0.5 w-8 rounded-full transition-colors ${
-                    active ? 'bg-primary' : 'bg-transparent'
-                  }`}
-                />
-                <item.icon className={`size-5 ${active ? 'stroke-[2.2]' : ''}`} />
-                <span>{item.shortLabel}</span>
-              </Link>
-            );
-          })}
-        </div>
-      </nav>
-    </>
+                <Icon />
+                {label}
+              </NavLink>
+            ))}
+          </div>
+        </nav>
+      )}
+    </div>
   );
-};
-
-const Layout = () => {
-  const { pathname } = useLocation();
-
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [pathname]);
-
-  return (
-    <TradeSourceProvider>
-      <SidebarProvider>
-        <LayoutContent />
-      </SidebarProvider>
-    </TradeSourceProvider>
-  );
-};
-
-export default Layout;
+}

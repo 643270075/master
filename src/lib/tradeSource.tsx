@@ -1,10 +1,16 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from 'react';
 
-export type TradeSourceView = 'bitget' | 'gate' | 'all';
+export type TradeSourceView = 'bitget' | 'gate' | 'manual' | 'all';
 export type TradeRecordSource = 'bitget' | 'gate' | 'manual';
 
 const STORAGE_KEY = 'trade_source_view_v1';
-const DEFAULT_SOURCE_VIEW: TradeSourceView = 'bitget';
+const DEFAULT_SOURCE_VIEW: TradeSourceView = 'all';
 
 interface ITradeSourceContextValue {
   sourceView: TradeSourceView;
@@ -19,7 +25,13 @@ const TradeSourceContext = createContext<ITradeSourceContextValue>({
 const readStoredSourceView = (): TradeSourceView => {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored === 'bitget' || stored === 'gate' || stored === 'all') return stored;
+    if (
+      stored === 'bitget' ||
+      stored === 'gate' ||
+      stored === 'manual' ||
+      stored === 'all'
+    )
+      return stored;
   } catch {
     // ignore storage errors
   }
@@ -31,7 +43,9 @@ export const resolveRecordSource = (record: {
   id?: string;
   tags?: string[];
 }): TradeRecordSource => {
-  if (record.source === 'bitget' || record.source === 'gate') return record.source;
+  if (record.source === 'manual') return 'manual';
+  if (record.source === 'bitget' || record.source === 'gate')
+    return record.source;
   if (typeof record.id === 'string') {
     if (record.id.startsWith('bitget_')) return 'bitget';
     if (record.id.startsWith('gate_')) return 'gate';
@@ -51,8 +65,11 @@ export const matchesSourceView = (
   return resolveRecordSource(record) === view;
 };
 
-export const TradeSourceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [sourceView, setSourceViewState] = useState<TradeSourceView>(readStoredSourceView);
+export const TradeSourceProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const [sourceView, setSourceViewState] =
+    useState<TradeSourceView>(readStoredSourceView);
 
   const setSourceView = useCallback((view: TradeSourceView) => {
     setSourceViewState(view);
@@ -63,9 +80,16 @@ export const TradeSourceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   }, []);
 
-  const value = useMemo(() => ({ sourceView, setSourceView }), [sourceView, setSourceView]);
+  const value = useMemo(
+    () => ({ sourceView, setSourceView }),
+    [sourceView, setSourceView],
+  );
 
-  return <TradeSourceContext.Provider value={value}>{children}</TradeSourceContext.Provider>;
+  return (
+    <TradeSourceContext.Provider value={value}>
+      {children}
+    </TradeSourceContext.Provider>
+  );
 };
 
 export const useTradeSourceView = () => useContext(TradeSourceContext);
