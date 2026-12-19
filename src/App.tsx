@@ -2,6 +2,7 @@ import React from 'react';
 import { Route, Routes } from 'react-router-dom';
 
 import ReviewPage from './pages/ReviewPage';
+import ReplayPage from './pages/ReplayPage';
 import SyncPage from './pages/SyncPage';
 import { SyncProvider } from './lib/SyncProvider';
 import { JournalProvider } from './lib/JournalProvider';
@@ -24,6 +25,7 @@ const RoutesComponent = () => {
           <Routes>
             <Route element={<Layout />}>
               <Route path="/review" element={<ReviewPage />} />
+              <Route path="/replay" element={<ReplayPage />} />
               <Route path="/sync" element={<SyncPage />} />
               <Route index element={<DashboardPage />} />
               <Route path="/trades" element={<TradesPage />} />

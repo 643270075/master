@@ -1,0 +1,240 @@
+.sizing {
+  --gap: 12px;
+}
+.sizing .sizingResult {
+  border-top: 2px solid var(--primary);
+  padding-top: 10px;
+}
+.sizingResult > .line {
+  min-height: 36px;
+}
+.sizingResult .line small:first-child {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+.sizing .sample {
+  margin-bottom: -6px;
+  padding-inline: 10px;
+  font-size: 14px;
+  background: var(--pale);
+}
+.sizing .sizeNumber {
+  font-size: clamp(30px, 8.8vw, 40px);
+  font-weight: 600;
+  line-height: 1.25;
+  padding-bottom: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.sizeNumber span {
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--sub);
+}
+.sizeSplit {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: var(--hair);
+  padding-top: 12px;
+}
+.sizeSplit > div {
+  display: grid;
+  align-content: start;
+  text-align: center;
+  gap: 3px;
+  padding-inline: 3px;
+}
+.sizeSplit > div + div {
+  border-left: var(--hair);
+}
+.sizeSplit b {
+  font-size: clamp(14px, 4vw, 18px);
+}
+.sizingResult p {
+  margin-top: 10px;
+  font-size: 14px;
+  padding: 8px 10px;
+  background: var(--accent);
+  border-left: 2px solid var(--primary);
+}
+.sizing .sizingMode {
+  margin-block: -6px;
+}
+.sizing .segments button {
+  min-height: 44px;
+}
+.sizing .sizePresets {
+  display: flex;
+  gap: 6px;
+}
+.sizePresets button {
+  flex: 1;
+  background: var(--card);
+  border: var(--hair);
+  border-radius: 2px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.sizePresets .readFunds {
+  flex: 1.8;
+  font-size: 13px;
+  color: var(--primary);
+}
+.sizePresets [aria-pressed='true'] {
+  color: var(--primary);
+  background: var(--pale);
+  border-color: var(--primary);
+}
+.sizeDerived {
+  display: grid;
+  gap: 6px;
+}
+.sizeDerived b {
+  display: flex;
+  align-items: center;
+  background: var(--accent);
+  padding: 10px 12px;
+  border-radius: 2px;
+}
+.sizeDetail {
+  border-top: var(--hair);
+}
+.sizeDetail .primaryBtn {
+  width: 100%;
+  margin-top: 14px;
+}
+.sizing details {
+  border-block: var(--hair);
+}
+.sizing details[open] {
+  padding-bottom: 14px;
+}
+.sizing details summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+}
+.sizing summary::after {
+  content: '';
+  border-right: 1.5px solid var(--sub);
+  border-bottom: 1.5px solid var(--sub);
+  width: 8px;
+  height: 8px;
+  margin: 0 6px 4px auto;
+  transform: rotate(45deg);
+}
+.sizing [open] summary::after {
+  transform: rotate(225deg);
+  margin-bottom: -4px;
+}
+.scenario {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 19% 1fr 40%;
+  gap: 4px;
+  align-items: center;
+  text-align: left;
+  min-height: 46px;
+  padding: 4px 8px;
+  border-bottom: var(--hair);
+  font-size: 14px;
+}
+.scenario b {
+  text-align: right;
+}
+.scenario[aria-pressed='true'] {
+  background: var(--pale);
+  color: var(--primary);
+  font-weight: 500;
+}
+.scenarioBar {
+  position: relative;
+  height: 10px;
+  background: var(--muted);
+}
+.scenarioBar::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  height: 18px;
+  width: 1px;
+  background: var(--sub);
+}
+.scenarioBar i {
+  position: absolute;
+  height: 100%;
+  background: currentColor;
+}
+@media (hover: hover) {
+  .sizing :is(.sizePresets button, .scenario):hover {
+    background: var(--pale);
+  }
+}
+@media (max-width: 380px) {
+  .sizing .segments button,
+  .sizing .sizePresets button {
+    font-size: 13px;
+  }
+  .sizing .sizePresets {
+    gap: 4px;
+  }
+  .sizing .sizePresets .readFunds {
+    flex: 1.65;
+    font-size: 12px;
+  }
+  .sizing .sizeSplit b {
+    font-size: 13px;
+  }
+  .sizing .sizeSplit small {
+    font-size: 12px;
+  }
+}
+@media (max-width: 345px) {
+  .sizing .segments[aria-label='品种'] button {
+    font-size: 12px;
+  }
+  .sizing .pair {
+    gap: 8px;
+  }
+  .sizing .pair label {
+    font-size: 13px;
+  }
+}
+.sizing .sizeQuick {
+  border-block: var(--hair);
+  padding: 3px 8px;
+  background: var(--pale);
+}
+.sizeQuick b {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 17px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.sizeQuick button {
+  flex-shrink: 0;
+}
+.sizingResult > small {
+  display: block;
+  margin-top: 8px;
+}
+@media (max-width: 430px) {
+  .sizeSplit.largeAmounts {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .sizeSplit.largeAmounts > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 0;
+  }
+  .sizing .largeAmounts b {
+    font-size: 15px;
+  }
+}

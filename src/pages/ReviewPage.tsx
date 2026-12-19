@@ -5,7 +5,15 @@ import { Check, ChevronLeft, ChevronRight, NotebookPen } from 'lucide-react';
 import { toast } from 'sonner';
 import { getStoredValue, setStoredValue } from '@/lib/storage';
 import { useJournal } from '@/lib/JournalProvider';
-import { stats, day, pending, tone, money, local } from '@/lib/journal';
+import {
+  stats,
+  day,
+  calendarDay,
+  pending,
+  tone,
+  money,
+  local,
+} from '@/lib/journal';
 import { Empty, TradeRow, Tabs } from '@/components/JournalUI';
 
 export const diaryKey = 'journal.daily.v2';
@@ -123,7 +131,11 @@ export default function ReviewPage() {
   }, [date]);
   const waiting = p.get('tab') === 'pending';
   const queue = rows.filter(pending);
-  const list = rows.filter((t) => day(t) === date);
+  const calendar = p.get('calendar') === '1';
+  const list = rows.filter((t) =>
+    calendar ? calendarDay(t) === date && day(t) <= today : day(t) === date,
+  );
+  const merged = calendar && list.some((t) => day(t) !== date);
   const s = stats(list);
   const move = (n: number) =>
     set(
@@ -137,7 +149,14 @@ export default function ReviewPage() {
         items={['每日复盘', '待复盘 · ' + queue.length]}
         value={+waiting}
         change={(i) =>
-          set({ date, tab: i ? 'pending' : 'daily' }, { replace: true })
+          set(
+            {
+              date,
+              tab: i ? 'pending' : 'daily',
+              ...(calendar ? { calendar: '1' } : {}),
+            },
+            { replace: true },
+          )
         }
       />
       {waiting ? (
@@ -187,10 +206,11 @@ export default function ReviewPage() {
             </div>
             <div className="stat">
               <small>
-                当日平仓 {s.count} 笔 · 胜率 {s.rate}
+                {merged ? '合计平仓' : '当日平仓'} {s.count} 笔 · 胜率 {s.rate}
               </small>
               <b className={tone(s.sum)}>{money(s.sum)}</b>
             </div>
+            {merged && <small>含周末同步单，列表显示实际成交时间。</small>}
             {list.length ? (
               list.map((t) => <TradeRow key={t.id} t={t} />)
             ) : (

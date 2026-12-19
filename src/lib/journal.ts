@@ -43,6 +43,17 @@ export const today = () => format(new Date(), 'yyyy-MM-dd');
 export const at = (t: Trade) =>
   t.status === 'closed' ? t.exitDate || t.entryDate : t.entryDate;
 export const day = (t: Trade) => local(at(t));
+// 仅交易日历及其明细按周五归集，原始成交时间和日记日期保持不变。
+export function calendarDay(t: Trade) {
+  const d = parseISO(at(t) || '');
+  if (!Number.isFinite(+d)) return '';
+  if (t.status === 'closed' && (t.source === 'bitget' || t.source === 'gate')) {
+    const weekday = d.getDay();
+    if (weekday === 6 || weekday === 0)
+      return format(subDays(d, weekday === 6 ? 1 : 2), 'yyyy-MM-dd');
+  }
+  return format(d, 'yyyy-MM-dd');
+}
 export const ordered = (list: Trade[]) =>
   [...list].sort((a, b) => (+parseISO(at(b)) || 0) - (+parseISO(at(a)) || 0));
 export const closed = (t: Trade) => t.status === 'closed';

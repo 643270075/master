@@ -10,7 +10,7 @@ import {
 import {
   LayoutDashboard,
   BookOpenText,
-  Plus,
+  RotateCcw,
   NotebookPen,
   ChartNoAxesCombined,
   Calculator,
@@ -25,7 +25,7 @@ import { Source } from './JournalUI';
 const tabs = [
   { path: '/', label: '看板', Icon: LayoutDashboard },
   { path: '/trades', label: '交易', Icon: BookOpenText },
-  { path: '/trades/new', label: '记一笔', Icon: Plus },
+  { path: '/replay', label: '回放', Icon: RotateCcw },
   { path: '/review', label: '复盘', Icon: NotebookPen },
   { path: '/analysis', label: '分析', Icon: ChartNoAxesCombined },
 ];
@@ -33,6 +33,7 @@ const titles = {
   '/': '交易复盘',
   '/trades': '交易记录',
   '/trades/new': '记一笔',
+  '/replay': '回放训练',
   '/review': '复盘日记',
   '/analysis': '表现分析',
   '/position-sizing': '仓位计算',
@@ -49,7 +50,8 @@ export default function Layout() {
   const { pathname: path, key, search } = useLocation();
   const action = useNavigationType();
   const nav = useNavigate();
-  const main = tabs.some((t) => t.path === path && t.Icon !== Plus);
+  const main = tabs.some((t) => t.path === path);
+  const replay = path === '/replay';
   const title =
     titles[path] ||
     (path.endsWith('/edit')
@@ -88,7 +90,7 @@ export default function Layout() {
             </span>
           ) : null}
           <h1>{title}</h1>
-          {main && <Source />}
+          {main && !replay && <Source />}
           <div className="tools">
             {(main || path === '/trades/new') && (
               <Link
@@ -99,7 +101,7 @@ export default function Layout() {
                 <Calculator />
               </Link>
             )}
-            {main && (
+            {main && !replay && (
               <Link
                 className="iconBtn"
                 aria-label={
@@ -140,7 +142,7 @@ export default function Layout() {
                 key={path}
                 to={path}
                 end
-                className={Icon === Plus ? 'newTrade' : ''}
+                className={path === '/replay' ? 'replayTab' : ''}
               >
                 <Icon />
                 {label}

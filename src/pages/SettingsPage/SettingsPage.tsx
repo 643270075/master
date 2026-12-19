@@ -360,7 +360,7 @@ const SettingsPage: React.FC = () => {
           <small>共 {all.length} 笔</small>
         </div>
         <p className="hint">
-          交易与日记保存在本机。卸载、清除应用数据可能永久丢失记录。与电脑版各自独立。
+          交易、日记与回放训练分别保存在本机。卸载、清除应用数据可能永久丢失记录。与电脑版各自独立。
         </p>
         <details>
           <summary>按来源清除交易记录</summary>

@@ -6,6 +6,7 @@ import { useTradeSourceView } from '@/lib/tradeSource';
 import {
   closed,
   day,
+  calendarDay,
   pending,
   stats,
   group,
@@ -17,10 +18,12 @@ import {
 import { TradeRow, Empty, Tabs } from '@/components/JournalUI';
 
 export default function TradesPage() {
-  const { rows } = useJournal();
+  const { rows, date: today } = useJournal();
   const { sourceView, setSourceView } = useTradeSourceView();
   const [params, set] = useSearchParams();
   const get = (k: string) => params.get(k) || '';
+  const calendar = get('calendar') === '1';
+  const groupDay = calendar ? calendarDay : day;
   const [open, show] = useState(false);
   const limit = Number(get('limit')) || 30;
   function update(k: string, v: string) {
@@ -53,8 +56,9 @@ export default function TradesPage() {
     if (get('direction') && t.direction !== get('direction')) return false;
     if (get('strategy') && (t.strategy || '未分类') !== get('strategy'))
       return false;
-    if ((start && day(t) < start) || (end && (!day(t) || day(t) > end)))
-      return false;
+    if (calendar && day(t) > today) return false;
+    const date = groupDay(t);
+    if ((start && date < start) || (end && (!date || date > end))) return false;
     if (
       get('result') &&
       (!closed(t) || Math.sign(t.profit) !== Number(get('result')))
@@ -186,7 +190,8 @@ export default function TradesPage() {
             </div>
           </div>
         )}
-        {!open && active > 0 && (
+        {calendar && <small>按交易日历分组，周末同步单计入周五。</small>}
+        {!open && (active > 0 || calendar) && (
           <button className="textBtn" onClick={reset}>
             {start || end
               ? (start || '最早') + ' 至 ' + (end || '今天')
@@ -202,13 +207,16 @@ export default function TradesPage() {
           <b className={tone(s.sum)}>{money(s.sum)}</b>
         </div>
       </section>
-      {group(results.slice(0, limit), (t) => day(t) || '时间未知').map(
+      {group(results.slice(0, limit), (t) => groupDay(t) || '时间未知').map(
         ([k, items]) => (
           <section className="panel" key={k}>
             <div className="line groupTitle">
               <h2>{local(k, 'yyyy年M月d日') || k}</h2>
               {k !== '时间未知' && (
-                <Link className="textBtn" to={'/review?date=' + k}>
+                <Link
+                  className="textBtn"
+                  to={'/review?date=' + k + (calendar ? '&calendar=1' : '')}
+                >
                   当日复盘
                 </Link>
               )}
