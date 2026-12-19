@@ -17,6 +17,7 @@ import {
   RefreshCw,
   Settings,
   ChevronLeft,
+  TrendingUp,
 } from 'lucide-react';
 import { useSync, isSyncing } from '@/lib/SyncProvider';
 import { Source } from './JournalUI';
@@ -82,11 +83,9 @@ export default function Layout() {
               <ChevronLeft />
             </button>
           ) : path === '/' ? (
-            <svg className="mark" viewBox="0 0 32 32" aria-hidden="true">
-              <rect width="32" height="32" rx="6" fill="currentColor" />
-              <path d="M7 22V15m9 10V10m9 7V6" stroke="white" strokeWidth="2" />
-              <path d="M7 20v-4m9 5v-8m9 2V9" stroke="white" strokeWidth="5" />
-            </svg>
+            <span className="mark" aria-hidden="true">
+              <TrendingUp />
+            </span>
           ) : null}
           <h1>{title}</h1>
           {main && <Source />}

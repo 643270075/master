@@ -3,7 +3,6 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ChevronRight,
   ChevronLeft,
-  CalendarDays,
   ArrowUpRight,
   NotebookPen,
   Layers3,
@@ -14,7 +13,9 @@ import {
   addMonths,
   format,
   parseISO,
-  getDaysInMonth,
+  addDays,
+  eachWeekOfInterval,
+  isSameMonth,
   startOfMonth,
   eachDayOfInterval,
   endOfMonth,
@@ -184,20 +185,61 @@ function Welcome() {
     </section>
   );
 }
-function compact(n: number) {
-  if (!n) return '0';
-  const v = Math.abs(n);
+function calendarAmount(n: number) {
+  const sign = n > 0 ? '+' : n < 0 ? '−' : '';
+  const value = Math.abs(n);
+  if (value > 0 && value < 0.0001) return n > 0 ? '微盈' : '微亏';
+  if (value >= 10000) {
+    return (
+      sign +
+      value.toLocaleString('en-US', {
+        notation: 'compact',
+        maximumSignificantDigits: 4,
+      })
+    );
+  }
   return (
-    (n > 0 ? '+' : '−') +
-    (v >= 1000000
-      ? Math.round(v / 1000000) + 'm'
-      : v >= 1000
-        ? Math.round(v / 1000) + 'k'
-        : v < 1
-          ? '<1'
-          : Math.round(v))
+    sign +
+    value.toLocaleString('en-US', {
+      useGrouping: false,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: value < 0.01 ? 4 : 2,
+    })
   );
 }
+
+function MonthNav({
+  month,
+  offset,
+  change,
+}: {
+  month: Date;
+  offset: number;
+  change: (next: number) => void;
+}) {
+  return (
+    <div className="monthNav">
+      <button
+        aria-label="上个月"
+        disabled={offset <= -2400}
+        onClick={() => change(offset - 1)}
+      >
+        <ChevronLeft />
+      </button>
+      <button onClick={() => change(0)} aria-label="返回本月">
+        {format(month, 'yyyy年M月')}
+      </button>
+      <button
+        aria-label="下个月"
+        disabled={!offset}
+        onClick={() => change(offset + 1)}
+      >
+        <ChevronRight />
+      </button>
+    </div>
+  );
+}
+
 export default function DashboardPage() {
   const { all, rows, date } = useJournal();
   const { setSourceView } = useTradeSourceView();
@@ -205,21 +247,75 @@ export default function DashboardPage() {
   const raw = Number(query.get('month'));
   const offset = Number.isInteger(raw) && raw <= 0 && raw >= -2400 ? raw : 0;
   const setOffset = (n: number) =>
-    setQuery(n ? { month: String(n) } : {}, { replace: true });
+    setQuery(
+      (params) => {
+        if (n) params.set('month', String(n));
+        else params.delete('month');
+        return params;
+      },
+      { replace: true },
+    );
   const month = addMonths(startOfMonth(parseISO(date)), offset);
   const monthKey = format(month, 'yyyy-MM');
   const monthRows = rows.filter(
     (t) => closed(t) && day(t).startsWith(monthKey) && day(t) <= date,
   );
-  const days = new Map(group(monthRows, day));
-  const start = (month.getDay() + 6) % 7;
+  const days = new Map(
+    group(monthRows, day).map(([k, list]) => [k, stats(list)]),
+  );
+  const weeks = eachWeekOfInterval(
+    { start: month, end: endOfMonth(month) },
+    { weekStartsOn: 1 },
+  );
+  const allWeekends = query.get('weekends') === 'all';
   const until = offset === 0 ? parseISO(date) : endOfMonth(month);
   const s = stats(monthRows);
   let cumulative = 0;
   const points: [string, number][] = [['月初', 0]];
   for (const d of eachDayOfInterval({ start: month, end: until })) {
-    cumulative += stats(days.get(format(d, 'yyyy-MM-dd')) || []).sum;
+    cumulative += days.get(format(d, 'yyyy-MM-dd'))?.sum ?? 0;
     points.push([format(d, 'M/d'), cumulative]);
+  }
+  function renderDay(d: Date) {
+    const key = format(d, 'yyyy-MM-dd');
+    const label = format(d, 'dd');
+    if (!isSameMonth(d, month)) {
+      return (
+        <span key={key} className="cell outside" aria-hidden="true">
+          {label}
+        </span>
+      );
+    }
+    const daily = days.get(key);
+    const sum = daily?.sum ?? 0;
+    const amount = calendarAmount(sum);
+    const weekend = d.getDay() === 6 || d.getDay() === 0;
+    return (
+      <Link
+        key={key}
+        aria-label={
+          key + '，' + (daily ? daily.count + ' 笔，' + money(sum) : '无平仓')
+        }
+        aria-current={key === date ? 'date' : undefined}
+        className={
+          'cell ' + (daily ? tone(sum) || 'flat' : key > date ? 'future' : '')
+        }
+        to={'/review?date=' + key}
+      >
+        <time dateTime={key}>
+          {weekend && <span>{d.getDay() === 6 ? '周六' : '周日'}</span>}
+          {label}
+        </time>
+        {daily && (
+          <span className="dayResult">
+            <span className={amount.length > 7 ? 'longAmount' : undefined}>
+              {amount}
+            </span>
+            <small>{daily.count} 笔</small>
+          </span>
+        )}
+      </Link>
+    );
   }
   return (
     <>
@@ -256,24 +352,7 @@ export default function DashboardPage() {
           >
             <div className="line">
               <small>已实现盈亏 · USD</small>
-              <div className="monthNav">
-                <button
-                  aria-label="上个月"
-                  onClick={() => setOffset(offset - 1)}
-                >
-                  <ChevronLeft />
-                </button>
-                <button onClick={() => setOffset(0)} aria-label="返回本月">
-                  {format(month, 'yyyy年M月')}
-                </button>
-                <button
-                  aria-label="下个月"
-                  disabled={!offset}
-                  onClick={() => setOffset(offset + 1)}
-                >
-                  <ChevronRight />
-                </button>
-              </div>
+              <MonthNav month={month} offset={offset} change={setOffset} />
             </div>
             <div className={'amount ' + tone(s.sum)}>{money(s.sum)}</div>
             {s.count ? (
@@ -283,48 +362,66 @@ export default function DashboardPage() {
             )}
             <Metrics s={s} />
           </section>
-          <section className="panel heat">
+          <section className="panel heat" aria-label="交易日历">
             <div className="line">
-              <h2>
-                <CalendarDays />
-                盈亏日历
-              </h2>
-              <small>
+              <h2>交易日历</h2>
+              <MonthNav month={month} offset={offset} change={setOffset} />
+            </div>
+            <div className="line calendarSummary">
+              <span>已实现盈亏 · USD</span>
+              <span>
                 {s.wins} 胜 · {s.losses} 负 · {s.count - s.wins - s.losses} 平
-              </small>
+              </span>
             </div>
             <div className="calendar">
-              {'一二三四五六日'.split('').map((v) => (
-                <small key={v}>{v}</small>
-              ))}
-              {Array.from({ length: start }, (_, i) => (
-                <span key={'gap' + i} />
-              ))}
-              {Array.from({ length: getDaysInMonth(month) }, (_, i) => {
-                const k =
-                  format(month, 'yyyy-MM-') + String(i + 1).padStart(2, '0');
-                const list = days.get(k) || [],
-                  n = stats(list).sum;
+              <div className="weekdays">
+                {'一二三四五'.split('').map((v) => (
+                  <span key={v}>周{v}</span>
+                ))}
+              </div>
+              {weeks.map((monday) => {
+                const week = Array.from({ length: 7 }, (_, i) =>
+                  addDays(monday, i),
+                );
+                const weekdays = week.slice(0, 5);
+                const weekend = week
+                  .slice(5)
+                  .filter((d) => isSameMonth(d, month));
+                const showWeekend =
+                  allWeekends ||
+                  weekend.some((d) => {
+                    const key = format(d, 'yyyy-MM-dd');
+                    return days.has(key) || key === date;
+                  });
                 return (
-                  <Link
-                    key={k}
-                    aria-label={k + '，' + list.length + ' 笔，' + money(n)}
-                    className={
-                      'cell ' +
-                      tone(n) +
-                      (k === date ? ' current' : '') +
-                      (k > date ? ' future' : '')
-                    }
-                    to={'/review?date=' + k}
-                  >
-                    {i + 1}
-                    <small>{list.length ? compact(n) : ''}</small>
-                  </Link>
+                  <div key={monday.getTime()}>
+                    {weekdays.some((d) => isSameMonth(d, month)) && (
+                      <div className="weekdays">{weekdays.map(renderDay)}</div>
+                    )}
+                    {showWeekend && weekend.length > 0 && (
+                      <div className="weekend">{weekend.map(renderDay)}</div>
+                    )}
+                  </div>
                 );
               })}
             </div>
             <div className="line foot">
-              <small>点日期查看明细和日记</small>
+              <button
+                className="textBtn"
+                aria-pressed={allWeekends}
+                onClick={() =>
+                  setQuery(
+                    (params) => {
+                      if (allWeekends) params.delete('weekends');
+                      else params.set('weekends', 'all');
+                      return params;
+                    },
+                    { replace: true },
+                  )
+                }
+              >
+                {allWeekends ? '收起空闲周末' : '显示全部周末'}
+              </button>
               <Link
                 className="textBtn"
                 to={
