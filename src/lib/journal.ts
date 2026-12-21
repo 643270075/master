@@ -20,6 +20,7 @@ export interface Trade {
   multiplier?: number;
   fees?: number;
   bitget?: {
+    statement?: { positionId: string; swap: number; orderDate: string };
     gross?: number;
     entrySource?: TimeSource;
     exitSource?: TimeSource;
@@ -54,8 +55,44 @@ export function calendarDay(t: Trade) {
   }
   return format(d, 'yyyy-MM-dd');
 }
-export const ordered = (list: Trade[]) =>
-  [...list].sort((a, b) => (+parseISO(at(b)) || 0) - (+parseISO(at(a)) || 0));
+export function bitgetOrderId(t: Trade, side: 'entry' | 'exit') {
+  if (t.source !== 'bitget') return '';
+  const prefix = 'bitget-' + side + '-';
+  const tag = t.tags?.find((v) => v.startsWith(prefix));
+  if (tag) return tag.slice(prefix.length);
+  if (side === 'exit' && t.status === 'closed')
+    return t.sourceOrderId?.match(/_(\d+)_\d+$/)?.[1] || '';
+  return '';
+}
+export const estimated = (t: Trade) =>
+  t.source === 'bitget' &&
+  t.status === 'closed' &&
+  !t.bitget?.statement &&
+  (!t.bitget?.settlement?.entryMatched || t.bitget.settlement.allocated);
+
+// 只有日期时，同日增量写入的先后不代表平仓顺序。编号保留为字符串以避免精度损失。
+export function ordered(list: Trade[]) {
+  return list
+    .map((t) => {
+      const value = at(t);
+      const side = t.status === 'closed' ? 'exit' : 'entry';
+      const source = t.bitget?.[side === 'exit' ? 'exitSource' : 'entrySource'];
+      const date = parseISO(value || '');
+      const time =
+        source === 'approximate' || source === 'day'
+          ? date.setHours(0, 0, 0, 0)
+          : +date;
+      const id = bitgetOrderId(t, side);
+      return { t, time: time || 0, id: /^\d+$/.test(id) ? id : '' };
+    })
+    .sort(
+      (a, b) =>
+        b.time - a.time ||
+        b.id.length - a.id.length ||
+        (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+    )
+    .map((row) => row.t);
+}
 export const closed = (t: Trade) => t.status === 'closed';
 export const pending = (t: Trade) => closed(t) && !t.exitNotes?.trim();
 export const systemTag = (s: string) => /^(bitget|gate)(-|$)|^tradfi$/.test(s);
@@ -146,6 +183,7 @@ export function stats(list: Trade[]) {
     avgLoss = losses ? minus / losses : 0,
     count = rows.length;
   return {
+    estimates: rows.filter(estimated).length,
     sum: Number(sum.toFixed(10)),
     wins,
     losses,

@@ -10,6 +10,8 @@ import {
 import { useTradeSourceView, type TradeSourceView } from '@/lib/tradeSource';
 import {
   at,
+  bitgetOrderId,
+  estimated,
   closed,
   local,
   money,
@@ -101,11 +103,26 @@ export function Metrics({ s }: { s: ReturnType<typeof stats> }) {
 export function TradeRow({
   t,
   review = false,
+  grouped = false,
 }: {
   t: Trade;
   review?: boolean;
+  grouped?: boolean;
 }) {
   const long = t.direction === 'long';
+  const source = closed(t) ? t.bitget?.exitSource : t.bitget?.entrySource;
+  const orderId = bitgetOrderId(t, closed(t) ? 'exit' : 'entry');
+  const exact =
+    at(t)?.length > 10 &&
+    (t.source !== 'bitget' ||
+      source === 'execution' ||
+      source === 'ledger' ||
+      source === 'statement');
+  const when = exact
+    ? local(at(t), grouped ? 'HH:mm:ss' : 'MM/dd HH:mm')
+    : local(at(t), 'MM/dd');
+  const showId = grouped && !exact && !!orderId;
+  const caption = showId ? '单号 ' + orderId : when || '时间未知';
   return (
     <Link
       className="tradeRow"
@@ -120,19 +137,15 @@ export function TradeRow({
       <div className="grow">
         <strong>{t.symbol}</strong>
         <small>
-          {local(at(t), at(t)?.length === 10 ? 'MM/dd' : 'MM/dd HH:mm') ||
-            '时间未知'}{' '}
-          · {t.strategy || sources[t.source || 'manual']}
+          {caption}
+          {!showId && ' · ' + (t.strategy || sources[t.source || 'manual'])}
         </small>
       </div>
       <div className="end">
         {closed(t) ? (
           <>
             <b className={tone(t.profit)}>
-              {t.source === 'bitget' &&
-              (!t.bitget?.settlement || t.bitget.settlement.allocated)
-                ? '≈ '
-                : ''}
+              {estimated(t) ? '≈ ' : ''}
               {money(t.profit)}
             </b>
             <small>

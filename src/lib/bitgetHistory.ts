@@ -99,12 +99,20 @@ export async function fetchOrders(
   return [...orders.values()];
 }
 
-export async function fetchLedger(read: ReadPage, from: number, to: number) {
+export async function fetchLedger(
+  read: ReadPage,
+  from: number,
+  to: number,
+  tradesOnly = false,
+) {
   const result = new Map<string, LedgerRow[]>();
   const seen = new Set<string>();
   for (const window of windows(from, to)) {
-    const rows = await pages<LedgerRow>(read, ledger, window, (row) =>
-      idOf(row.id),
+    const rows = await pages<LedgerRow>(
+      read,
+      ledger,
+      tradesOnly ? { ...window, type: 'TRADE' } : window,
+      (row) => idOf(row.id),
     );
     for (const row of rows) {
       const id = idOf(row.id),
@@ -116,7 +124,7 @@ export async function fetchLedger(read: ReadPage, from: number, to: number) {
         !orderId ||
         orderId === '0' ||
         !(+row.qty > 0) ||
-        !(+row.openPrice > 0)
+        !(+row.openPrice > 0 || +row.closePrice > 0)
       )
         continue;
       seen.add(id);
@@ -127,7 +135,12 @@ export async function fetchLedger(read: ReadPage, from: number, to: number) {
   return result;
 }
 
-export type TimeSource = 'execution' | 'ledger' | 'day' | 'approximate';
+export type TimeSource =
+  | 'execution'
+  | 'ledger'
+  | 'day'
+  | 'approximate'
+  | 'statement';
 export type OrderTime = { time: number; source: TimeSource };
 export type TimeMap = Map<string, OrderTime>;
 const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
@@ -197,15 +210,38 @@ export const finite = (v: unknown) =>
   v != null && String(v).trim() !== '' && Number.isFinite(Number(v));
 const closeEnough = (a: number, b: number) => Math.abs(a - b) < 1e-8;
 export function matchLedger(rows: LedgerRow[], qty: number, closing: boolean) {
-  if (rows.length !== 1) return;
-  const row = rows[0];
   if (
-    !closeEnough(+row.qty, qty) ||
-    !finite(row.closePrice) ||
-    (closing ? +row.closePrice <= 0 : +row.closePrice !== 0)
+    !rows.length ||
+    !rows.every(
+      (r) =>
+        finite(r.closePrice) &&
+        (closing ? +r.closePrice > 0 : +r.closePrice === 0),
+    )
   )
     return;
-  return row;
+  const total = rows.reduce((n, r) => n + +r.qty, 0);
+  if (!closeEnough(total, qty)) return;
+  if (rows.length === 1) return rows[0];
+  // 一张委托分次成交。仅同一方向且成交数量完整时汇总，避免拿部分流水冒充整单。
+  const sum = (k: 'cashFlow' | 'balanceChange' | 'swap' | 'fee') =>
+    rows.every((r) => finite(r[k]))
+      ? +rows.reduce((n, r) => n + +r[k], 0).toFixed(10)
+      : NaN;
+  const avg = (k: 'openPrice' | 'closePrice') =>
+    rows.every((r) => +r[k] > 0)
+      ? +(rows.reduce((n, r) => n + r[k] * r.qty, 0) / total).toFixed(10)
+      : 0;
+  return {
+    ...rows[0],
+    qty: total,
+    ts: Math.max(...rows.map((r) => r.ts)),
+    openPrice: avg('openPrice'),
+    closePrice: avg('closePrice'),
+    balanceChange: sum('balanceChange'),
+    cashFlow: sum('cashFlow'),
+    swap: sum('swap'),
+    fee: sum('fee'),
+  };
 }
 
 // 流水的 fee 可能以正数展示。余额变化已经计入费用，绝不重复扣减。
@@ -217,7 +253,10 @@ export function settlement(
   if (!close || !finite(close.balanceChange)) return;
   const ratio = qty / +close.qty;
   const part =
-    open && finite(open.balanceChange) && +open.cashFlow === 0
+    open &&
+    finite(open.balanceChange) &&
+    finite(open.cashFlow) &&
+    +open.cashFlow === 0
       ? qty / +open.qty
       : 0;
   const entryChange = part ? +open.balanceChange * part : 0;

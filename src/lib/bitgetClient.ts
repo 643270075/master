@@ -93,6 +93,8 @@ export interface IBitgetCfdHistoryOrder {
   price?: string;
   qty?: string;
   cumExecQty?: string;
+  avgPrice?: string;
+  execPrice?: string;
   takeProfit?: string;
   stopLoss?: string;
   status?: string;
@@ -409,7 +411,15 @@ export class BitgetClient {
       const rows = ledger.get(id) || [];
       const open = matchLedger(rows, qty, false),
         close = matchLedger(rows, qty, true);
-      const price = +(close?.closePrice || open?.openPrice || o.price);
+      const price = [
+        close?.closePrice,
+        open?.openPrice,
+        o.avgPrice,
+        o.execPrice,
+        o.price,
+      ]
+        .map(Number)
+        .find((v) => Number.isFinite(v) && v > 0);
       if (!(qty > 0 && price > 0) || !['buy', 'sell'].includes(o.side))
         throw Error('缺少有效成交数量、价格或方向');
       return {
@@ -463,7 +473,8 @@ export class BitgetClient {
         // 一笔平仓委托对应多个开仓时，不把整笔结算金额重复记到各分笔。
         const close = order.close;
         const settled = settlement(close, lot.open, qty);
-        const entryPrice = +(close?.openPrice || lot.price);
+        const entryPrice =
+          close && +close.openPrice > 0 ? +close.openPrice : lot.price;
         const exitPrice = order.price;
         if (!(contractSize > 0) || (!settled && !(fx > 0)))
           throw Error('缺少有效合约乘数或汇率，已跳过该品种');
@@ -574,6 +585,10 @@ export class BitgetClient {
     let ledger = new Map<string, LedgerRow[]>();
     try {
       ledger = await fetchLedger(read, startTime, endTime);
+      // 已有委托却读不到流水时再尝试交易类型筛选。普通查询有结果时不额外请求。
+      if (!ledger.size && query.knownTimes?.size) {
+        ledger = await fetchLedger(read, startTime, endTime, true);
+      }
     } catch (e) {
       check();
       warnings.push('资金流水不可用，' + (e as Error).message);
@@ -635,11 +650,11 @@ export class BitgetClient {
             const id = order.orderId;
             const rows = byId.get(id) || [];
             const qty = +order.cumExecQty > 0 ? +order.cumExecQty : +order.qty;
+            const matched =
+              matchLedger(rows, qty, true) ?? matchLedger(rows, qty, false);
             const time =
-              directTime(
-                order,
-                rows.filter((r) => Math.abs(+r.qty - qty) < 1e-8),
-              ) || query.knownTimes?.get(symbol)?.get(id);
+              directTime(order, matched ? [matched] : []) ||
+              query.knownTimes?.get(symbol)?.get(id);
             if (time) times.set(id, time);
           }
           if (times.size < filled.length) {
@@ -717,12 +732,12 @@ export class BitgetClient {
     ).length;
     if (partial) warnings.push(partial + ' 笔仅有平仓流水，未确认开仓费用');
     if (allocated) warnings.push(allocated + ' 笔按平仓数量分摊同一笔流水');
-    if (!ledger.size && !warnings.length)
+    if (closed.length && !ledger.size && !warnings.length)
       warnings.push('该时间段未取得可匹配的交易流水');
     if (missingTimeCount) warnings.push(missingTimeCount + ' 笔缺少时间');
     if (closed.length > settled)
       warnings.push(
-        '未匹配唯一平仓流水的交易按委托估算，可能有价差或隔夜费用差异',
+        '未核对平仓流水的交易按成交均价或委托价估算，与已完成订单可能有差异',
       );
     return {
       items,

@@ -246,7 +246,9 @@ export default function DashboardPage() {
             }
           >
             <div className="line">
-              <small>已实现盈亏 · USD</small>
+              <small>
+                已实现盈亏 · USD{s.estimates > 0 ? '（含估算）' : ''}
+              </small>
               <MonthNav month={month} offset={offset} change={setOffset} />
             </div>
             <div className={'amount ' + tone(s.sum)}>{money(s.sum)}</div>
@@ -263,7 +265,7 @@ export default function DashboardPage() {
               <MonthNav month={month} offset={offset} change={setOffset} />
             </div>
             <div className="line calendarSummary">
-              <span>已实现盈亏 · USD</span>
+              <span>{s.estimates ? '含估算 · USD' : '已实现盈亏 · USD'}</span>
               <span>
                 {s.wins} 胜 · {s.losses} 负 · {s.count - s.wins - s.losses} 平
               </span>

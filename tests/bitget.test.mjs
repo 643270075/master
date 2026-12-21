@@ -69,7 +69,8 @@ async function simulate(orders, ledger = [], positions = [], options = {}) {
     paths.push(path);
     if (path.endsWith('instruments')) return [spec];
     if (path.endsWith('current-positions')) return positions;
-    if (path.endsWith('financial-records')) return ledger;
+    if (path.endsWith('financial-records'))
+      return typeof ledger === 'function' ? ledger(query) : ledger;
     assert.ok(path.endsWith('history-order'));
     return {
       list: orders.filter(
@@ -149,7 +150,7 @@ test('空流水按开仓价计费，今天的多笔订单只补查一次，已�
   ]);
   assert.equal(
     (await simulate([closed, opened], [], [], { knownTimes })).requests,
-    4,
+    5,
   );
 });
 test('不同本地交易日按自然日分开，跨月不把时间猜为分钟', async () => {
@@ -338,4 +339,107 @@ test('原有持仓变成平仓时沿用本机 ID，且不会误删未返回的 G
   assert.equal(mergeBitget(result.next, items).next.length, 1);
   const gate = mergeGate(result.next, [gateItem]).next;
   assert.deepEqual(mergeGate(gate, []).next, gate);
+});
+
+const { ordered, stats, estimated } = await import('../src/lib/journal.ts');
+const { header, reconcile } = await import('../src/lib/bitgetStatement.ts');
+
+test('同日按精确平仓时间倒序，仅有日期按长平仓单号倒序，不受增量写入先后影响', () => {
+  const row = (id, date = '2026-12-21') => ({
+    source: 'bitget',
+    sourceOrderId: 'NAS100_' + id + '_0',
+    status: 'closed',
+    exitDate: date,
+    id,
+  });
+  const input = [
+    row('99999999999999999'),
+    row('9'),
+    row('100000000000000000'),
+    row('2', '2026-12-21T10:14:56'),
+    row('3', '2026-12-21T10:00:07'),
+    row('123', '2026-12-20'),
+  ];
+  assert.deepEqual(
+    ordered(input).map((t) => t.id),
+    ['2', '3', '100000000000000000', '99999999999999999', '9', '123'],
+  );
+});
+test('已有委托但流水为空时只补查一次 TRADE，分次成交按金额汇总，按数量加权算价', async () => {
+  const first = {
+    ...exit,
+    qty: 0.5,
+    closePrice: 118,
+    cashFlow: 8.5,
+    balanceChange: 7.5,
+    swap: -1,
+    ts: exit.ts - 1000,
+  };
+  const second = {
+    ...first,
+    id: '3',
+    closePrice: 120,
+    cashFlow: 9.5,
+    balanceChange: 8.5,
+    ts: exit.ts,
+  };
+  const { items, requests } = await simulate(
+    [opened, closed],
+    (q) => (q.type === 'TRADE' ? [entry, first, second] : []),
+    [],
+    { knownTimes: new Map([[symbol, new Map()]]) },
+  );
+  assert.equal(requests, 5);
+  assert.equal(items[0].profit, 15);
+  assert.equal(items[0].exitTime, exit.ts);
+  assert.equal(items[0].exitPrice, 119);
+  assert.equal(items[0].fee, 1);
+  assert.equal(estimated(mergeBitget([], items).next[0]), false);
+});
+test('完整流水优先，没有流水时优先采用可用的成交均价并标记为估算', async () => {
+  const orders = [
+    { ...opened, avgPrice: '101' },
+    { ...closed, execPrice: '125' },
+  ];
+  const estimate = await simulate(orders);
+  assert.equal(estimate.items[0].exitPrice, 125);
+  const list = mergeBitget([], estimate.items).next;
+  assert.equal(stats(list).estimates, 1);
+  const actual = await simulate(orders, [entry, exit]);
+  assert.equal(actual.items[0].exitPrice, 119);
+  assert.equal(stats(mergeBitget(list, actual.items).next).estimates, 0);
+});
+test('同一开仓只能唯一核对，扣费一次，保留原复盘与精确平仓时间', async () => {
+  const { items } = await simulate([opened, closed]);
+  const old = mergeBitget([], items).next[0];
+  old.exitNotes = '复盘';
+  old.exitDate = '2026-12-21';
+  const line =
+    'NAS100,1,做多,1,2026-12-21 10:14:10,2026-12-21 10:14:56,100,112.64,12.64,-3,0,9.64';
+  const csv = header + '\n' + line;
+  const t = reconcile([old], csv).updates.get(old.id);
+  assert.equal(t.profit, 9.64);
+  assert.equal(t.fees, 3);
+  assert.equal(new Date(t.exitDate).getSeconds(), 56);
+  assert.equal(estimated(t), false);
+  assert.equal(t.exitNotes, '复盘');
+  assert.equal(mergeBitget([t], items).next[0], t);
+  assert.equal(reconcile([t], csv).updates.size, 0);
+  assert.equal(reconcile([old, old], csv).updates.size, 0);
+  assert.equal(reconcile([old], csv.replace('做多', '做空')).updates.size, 0);
+  assert.throws(() => reconcile([old], csv.replace('9.64', '8.64')), /净盈亏/);
+  assert.throws(() => reconcile([old], csv + '\n' + line), /重复/);
+});
+test('增量计划回查最近一周未核对的记录，包含跨日入场', () => {
+  const row = (days) => ({
+    source: 'bitget',
+    status: 'closed',
+    symbol,
+    entryDate: new Date(now - (days + 1) * DAY).toISOString(),
+    exitDate: new Date(now - days * DAY).toISOString(),
+  });
+  const plan = buildBitgetSyncPlan([row(0), row(4), row(22)], {
+    mode: 'incremental',
+  });
+  assert.ok(plan.startTime <= now - 5 * DAY && plan.startTime > now - 7 * DAY);
 });

@@ -1,4 +1,9 @@
-import { local, labels, type Trade as ITradeRecord } from './journal';
+import {
+  local,
+  labels,
+  estimated,
+  type Trade as ITradeRecord,
+} from './journal';
 import type { TimeMap } from './bitgetHistory';
 import type { IGateTradfiOrderItem } from './gateClient';
 import type {
@@ -92,6 +97,12 @@ export const buildBitgetSyncPlan = (
         latest.has(s) ? latest.get(s) - BITGET_DAY_MS : startTime,
       ),
     );
+    // 近期估算单也重新查流水，覆盖周末及跨日开平仓。
+    for (const t of previous) {
+      const exit = parseTradeTimestamp(t.exitDate);
+      if (estimated(t) && exit >= now - 7 * BITGET_DAY_MS)
+        startTime = Math.min(startTime, exit);
+    }
     const end = (t: ITradeRecord) =>
       t.status === 'open' ? now : parseTradeTimestamp(t.exitDate);
     for (const t of [...previous].sort((a, b) => end(b) - end(a))) {
@@ -377,6 +388,10 @@ export function mergeBitget(
       throw Error(
         '开平仓配对发生变化，已停止保存以保护原有复盘。请扩大日期范围核对。',
       );
+    if (existing?.bitget?.statement) {
+      protectedCount++;
+      continue;
+    }
     if (
       existing?.bitget?.settlement &&
       (!item.bitget.settlement ||

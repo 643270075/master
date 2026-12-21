@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { RefreshCw, Settings } from 'lucide-react';
 import { toast } from 'sonner';
 import { loadBitgetCredentials, loadGateCredentials } from '@/lib/credentials';
@@ -7,13 +7,16 @@ import { useJournal } from '@/lib/JournalProvider';
 import { useTradeSourceView } from '@/lib/tradeSource';
 import { Tabs } from '@/components/JournalUI';
 import { useSync, isSyncing } from '@/lib/SyncProvider';
+import { BitgetStatement } from '@/components/BitgetStatement';
 import { DAY } from '@/lib/bitgetHistory';
 
 export default function SyncPage() {
   const { date } = useJournal();
   const { sourceView } = useTradeSourceView();
   const { status, start, cancel } = useSync();
+  const [params] = useSearchParams();
   const [tab, setTab] = useState(() => {
+    if (params.get('source') === 'bitget') return 0;
     const issue = (phase: string) => phase === 'error' || phase === 'partial';
     if (issue(status.gate.phase) !== issue(status.bitget.phase))
       return issue(status.gate.phase) ? 1 : 0;
@@ -172,7 +175,7 @@ export default function SyncPage() {
             )}
             <small>
               {mode === 0
-                ? '已有记录时按最近交易增量更新。首次会查全部品种，只做少数品种可选「指定品种」。'
+                ? '增量更新时也会回查近 7 天的估算单。首次会查全部品种，只做少数品种可选「指定品种」。'
                 : mode === 3
                   ? '多个品种用逗号分隔。'
                   : '全品种查询较慢，最多回溯 90 天。'}{' '}
@@ -201,6 +204,7 @@ export default function SyncPage() {
           </Link>
         )}
       </section>
+      {!tab && <BitgetStatement syncing={busy} />}
     </div>
   );
 }

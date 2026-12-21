@@ -150,7 +150,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
               ? '新增 ' + created + ' 笔，更新 ' + updated + ' 笔。'
               : '本机记录无变化。') +
             (protectedCount
-              ? '保留已核对的流水 ' + protectedCount + ' 笔。'
+              ? '保留已核对的记录 ' + protectedCount + ' 笔。'
               : '') +
             report;
           if (!created && !updated) return trades;

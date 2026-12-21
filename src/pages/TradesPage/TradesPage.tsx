@@ -5,6 +5,7 @@ import { useJournal } from '@/lib/JournalProvider';
 import { useTradeSourceView } from '@/lib/tradeSource';
 import {
   closed,
+  bitgetOrderId,
   day,
   calendarDay,
   pending,
@@ -42,6 +43,8 @@ export default function TradesPage() {
       needle &&
       ![
         t.symbol,
+        bitgetOrderId(t, 'entry'),
+        bitgetOrderId(t, 'exit'),
         t.strategy,
         t.emotions,
         t.setupNotes,
@@ -91,7 +94,7 @@ export default function TradesPage() {
             <input
               type="search"
               aria-label="搜索交易"
-              placeholder="标的、策略、标签或笔记"
+              placeholder="标的、单号或笔记"
               value={get('q')}
               onChange={(e) => update('q', e.target.value)}
             />
@@ -204,8 +207,19 @@ export default function TradesPage() {
           <small>
             共 {results.length} 笔 · 已平仓 {s.count} 笔
           </small>
-          <b className={tone(s.sum)}>{money(s.sum)}</b>
+          <b className={tone(s.sum)}>
+            {s.estimates ? '≈ ' : ''}
+            {money(s.sum)}
+          </b>
         </div>
+        {s.estimates > 0 && (
+          <small>
+            含 {s.estimates} 笔未完全核对的盈亏。
+            <Link className="text-primary" to="/sync?source=bitget">
+              查看同步与核对
+            </Link>
+          </small>
+        )}
       </section>
       {group(results.slice(0, limit), (t) => groupDay(t) || '时间未知').map(
         ([k, items]) => (
@@ -222,7 +236,7 @@ export default function TradesPage() {
               )}
             </div>
             {items.map((t) => (
-              <TradeRow key={t.id} t={t} />
+              <TradeRow key={t.id} t={t} grouped={!calendar} />
             ))}
           </section>
         ),
