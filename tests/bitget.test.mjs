@@ -187,17 +187,16 @@ test('部分平仓分摊手续费，剩余持仓使用持仓均价', async () =>
   assert.equal(items.find((t) => t.status === 'closed').profit, 15.5);
   assert.equal(items.find((t) => t.status === 'open').quantity, 1);
 });
-test('同一平仓拆为多笔，不重复计入整笔流水', async () => {
+test('一次平掉两批开仓，只生成一笔交易，结算金额只记一次', async () => {
   const { items } = await simulate(
     [opened, order(2), order(3, 'sell', 110, 2)],
     [{ ...exit, orderId: '3', qty: 2 }],
   );
-  assert.equal(items.length, 2);
-  assert.equal(
-    items.reduce((p, t) => p + t.profit, 0),
-    16,
-  );
-  assert.ok(items.every((t) => t.settlement.allocated && t.profit === 8));
+  assert.equal(items.length, 1);
+  assert.equal(items[0].profit, 16);
+  assert.equal(items[0].quantity, 2);
+  assert.deepEqual(items[0].entryOrderIds, ['1', '2']);
+  assert.equal(items[0].settlement.allocated, false);
 });
 test('取消后阻止发起下一次请求', async () => {
   const task = new AbortController();
@@ -254,21 +253,37 @@ test('可选本地历史响应回放', { skip: !process.env.BITGET_REPLAY }, asy
     })
     .find(Boolean);
   assert.ok(loggedSpec);
+  const original = { ...spec };
   Object.assign(spec, loggedSpec);
-  const result = await simulate(orders);
+  // 该日志只有委托，最后一笔买入没有对应卖出。补上模拟持仓快照以校验剩余数量。
+  const latest = orders[0];
+  const snapshot = [
+    {
+      positionId: latest.orderId,
+      symbol,
+      side: latest.side,
+      qty: latest.qty,
+      openPrice: latest.price,
+    },
+  ];
+  const result = await simulate(orders, [], snapshot);
+  Object.assign(spec, original);
   console.log({
     orders: items.length,
     totalRequests: result.requests,
     pairs: result.items.length,
   });
   assert.equal(result.diagnostics.totalOrders, items.length);
-  assert.equal(result.items.length, 7);
+  assert.equal(result.items.filter((t) => t.status === 'closed').length, 7);
+  assert.equal(result.items.filter((t) => t.status === 'open').length, 1);
   const example = result.items.find((t) => t.entryPrice === 27178.88);
   assert.equal(example.gross, 227.8);
   assert.equal(example.profit, 197.8);
   assert.ok(
     result.items.every(
-      (t) => t.exitSource === 'day' && Number.isFinite(t.profit),
+      (t) =>
+        (t.status === 'open' || t.exitSource === 'day') &&
+        Number.isFinite(t.profit),
     ),
   );
 });
@@ -442,4 +457,190 @@ test('增量计划回查最近一周未核对的记录，包含跨日入场', ()
     mode: 'incremental',
   });
   assert.ok(plan.startTime <= now - 5 * DAY && plan.startTime > now - 7 * DAY);
+});
+
+// 模拟从跨日空单的买入平仓开始查询，旧 FIFO 会把所有后续数量错开 1 手。
+const overnight = [
+  order(2217119, 'sell', 27594.87),
+  order(2217300, 'buy', 27690.83),
+  order(2220324, 'sell', 27789.92, 10),
+  order(2220450, 'buy', 27805.38, 10),
+  order(2221663, 'sell', 27750.37, 10),
+  order(2221700, 'buy', 27739.59, 10),
+  order(2236206, 'buy', 27821.13, 10),
+  order(2236453, 'sell', 27810.27, 10),
+  order(2237422, 'buy', 27881.63, 10),
+  order(2237457, 'sell', 27895.22, 10),
+].map((o, i) => ({
+  ...o,
+  time: now - (i === 0 ? 3 : i < 6 ? 2 : 0) * DAY - 100000 + i * 1000,
+}));
+test('跨夜漏掉首笔空单开仓时补查，修复旧版 8 笔错配，重启再同步不新增', async () => {
+  const previous = [
+    [2236206, 2237457, 0, 1, 71.09],
+    [2237422, 2237457, 1, 9, 95.31],
+    [2221700, 2236453, 0, 1, 67.68],
+    [2236206, 2236453, 1, 9, -124.74],
+    [2221663, 2221700, 0, 9, 70.02],
+    [2220450, 2221663, 0, 1, -58.01],
+    [2220324, 2220450, 0, 9, -166.14],
+    [2217300, 2220324, 0, 1, 96.09],
+  ].map(([a, b, index, quantity, profit]) => {
+    const key = symbol + '_' + b + '_' + index;
+    return {
+      id: 'bitget_' + key,
+      source: 'bitget',
+      symbol,
+      sourceOrderId: key,
+      quantity,
+      profit,
+      status: 'closed',
+      tags: ['bitget-entry-' + a, 'bitget-exit-' + b, '原有标签'],
+      exitNotes: '笔记' + a + '-' + b,
+      entryDate: new Date(
+        overnight.find((o) => o.orderId === String(a)).time,
+      ).toISOString(),
+      exitDate: new Date(
+        overnight.find((o) => o.orderId === String(b)).time,
+      ).toISOString(),
+    };
+  });
+  assert.equal(stats(previous).sum, 51.3);
+  const original = { ...spec };
+  Object.assign(spec, { commissionType: '0', commissionRate: '3' });
+  try {
+    const { items } = await simulate([...overnight].reverse(), [], [], {
+      startTime: now - 2.5 * DAY,
+    });
+    assert.deepEqual(
+      items.map((t) => [
+        t.entryOrderIds[0],
+        t.exitOrderId,
+        t.quantity,
+        t.direction,
+        t.profit,
+      ]),
+      [
+        ['2237422', '2237457', 10, 'long', 105.9],
+        ['2236206', '2236453', 10, 'long', -138.6],
+        ['2221663', '2221700', 10, 'short', 77.8],
+        ['2220324', '2220450', 10, 'short', -184.6],
+        ['2217119', '2217300', 1, 'short', -98.96],
+      ],
+    );
+    const gate = mergeGate([manual], [gateItem]).next;
+    const { next } = mergeBitget([...previous, ...gate], items);
+    const rows = next.filter((t) => t.source === 'bitget');
+    assert.equal(rows.length, 5);
+    assert.equal(stats(rows).sum, -238.46);
+    assert.deepEqual(
+      next.filter((t) => t.source !== 'bitget'),
+      gate,
+    );
+    for (const t of previous)
+      assert.ok(
+        rows.some(
+          (r) =>
+            r.exitNotes.includes(t.exitNotes) && r.tags.includes('原有标签'),
+        ),
+      );
+    const plan = buildBitgetSyncPlan(next, { mode: 'incremental' });
+    const again = await simulate(overnight, [], [], plan.params);
+    const repeat = mergeBitget(next, again.items);
+    assert.deepEqual(repeat.next, next);
+    assert.equal(repeat.created + repeat.updated, 0);
+  } finally {
+    Object.assign(spec, original);
+  }
+});
+test('补查仍不完整时跳过品种，不拿孤立的平仓推算多空', async () => {
+  const client = new BitgetClient(async () => ({ demo: true }));
+  client.request = async (_, path, { query }) => {
+    if (path.endsWith('instruments')) return [spec];
+    if (path.endsWith('history-order'))
+      return {
+        list: overnight
+          .slice(1)
+          .filter((o) => o.time >= query.startTime && o.time <= query.endTime),
+      };
+    return [];
+  };
+  const result = await client.syncTrades({ startTime: now - 2.5 * DAY });
+  assert.deepEqual(result.items, []);
+  assert.match(result.diagnostics.errors[0].message, /不完整/);
+  assert.deepEqual(mergeBitget([manual], result.items).next, [manual]);
+});
+test('加仓后合并平仓计入两批开仓费用，保留多笔独立平仓和非整数手数', async () => {
+  const entries = [
+    { ...entry, qty: 0.25, balanceChange: -1 },
+    { ...entry, id: '12', orderId: '2', qty: 0.75, balanceChange: -2 },
+  ];
+  const result = await simulate(
+    [
+      order(1, 'buy', 101, 0.25),
+      order(2, 'buy', 101, 0.75),
+      order(3, 'sell', 119, 1),
+    ],
+    [...entries, { ...exit, orderId: '3', id: '13' }],
+  );
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].profit, 13);
+  assert.equal(result.items[0].fee, 3);
+  assert.equal(result.items[0].settlement.entryMatched, true);
+  const partial = await simulate([
+    order(1, 'sell', 120, 1),
+    order(2, 'buy', 100, 0.25),
+    order(3, 'buy', 90, 0.75),
+  ]);
+  assert.equal(partial.items.length, 2);
+  assert.ok(partial.items.every((t) => t.direction === 'short'));
+  assert.equal(mergeBitget([], partial.items).next.length, 2);
+  const weighted = await simulate([
+    order(1, 'sell', 120, 1),
+    order(2, 'sell', 100, 3),
+    order(3, 'buy', 90, 4),
+  ]);
+  assert.equal(weighted.items[0].entryPrice, 105);
+  assert.equal(weighted.items[0].quantity, 4);
+});
+
+test('跨日分批平仓补查时，之前已完成的平仓不重复导入，剩余持仓不被冲掉', async () => {
+  const trades = [
+    { ...order(1, 'sell', 112, 10), time: now - 3 * DAY },
+    { ...order(2, 'buy', 104, 3), time: now - 2 * DAY },
+    { ...order(3, 'buy', 103, 5), time: now - 10000 },
+  ];
+  const { items } = await simulate(
+    trades,
+    [],
+    [{ symbol, positionId: '1', side: 'sell', qty: '2', openPrice: '112' }],
+    { startTime: now - DAY },
+  );
+  assert.equal(items.length, 2);
+  const [t] = items.filter((t) => t.status === 'closed');
+  assert.equal(t.exitOrderId, '3');
+  assert.equal(t.quantity, 5);
+  assert.equal(t.direction, 'short');
+  assert.equal(items.find((t) => t.status === 'open').quantity, 2);
+});
+test('两笔持仓合并平仓，迁移两笔持仓笔记并保留单一平仓记录', async () => {
+  const orders = [opened, order(2, 'buy', 110)];
+  const pos = orders.map((o) => ({
+    symbol,
+    positionId: o.orderId,
+    side: 'buy',
+    qty: '1',
+    openPrice: o.price,
+  }));
+  const local = mergeBitget([], (await simulate(orders, [], pos)).items).next;
+  local.forEach((t, i) => (t.setupNotes = '计划' + i));
+  const { items } = await simulate([...orders, order(3, 'sell', 130, 2)]);
+  const merged = mergeBitget(local, items).next;
+  assert.equal(merged.length, 1);
+  assert.ok(
+    merged[0].setupNotes.includes('计划0') &&
+      merged[0].setupNotes.includes('计划1'),
+  );
+  assert.equal(merged[0].entryPrice, 105);
+  assert.deepEqual(mergeBitget(merged, items).next, merged);
 });

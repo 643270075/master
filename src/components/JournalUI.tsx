@@ -122,7 +122,9 @@ export function TradeRow({
     ? local(at(t), grouped ? 'HH:mm:ss' : 'MM/dd HH:mm')
     : local(at(t), 'MM/dd');
   const showId = grouped && !exact && !!orderId;
-  const caption = showId ? '单号 ' + orderId : when || '时间未知';
+  const caption = showId
+    ? (closed(t) ? '平仓号 ' : '开仓号 ') + orderId
+    : when || '时间未知';
   return (
     <Link
       className="tradeRow"

@@ -1,4 +1,7 @@
-import type { IBitgetCfdHistoryOrder as Order } from './bitgetClient';
+import type {
+  IBitgetCfdHistoryOrder as Order,
+  IBitgetCfdPosition as Position,
+} from './bitgetClient';
 
 export type ReadPage = <T>(
   path: string,
@@ -97,6 +100,74 @@ export async function fetchOrders(
     }
   }
   return [...orders.values()];
+}
+
+export const filledQty = (o: Order) =>
+  +o.cumExecQty > 0 ? +o.cumExecQty : +o.qty;
+const isFilled = (o: Order) => o.status === 'filled' || +o.cumExecQty > 0;
+
+// 同步起点可能正好切在一次开平仓之间。先扣除仍在持仓中的数量，
+// 再从最近的历史向前补到净头寸为零。不能用一笔孤立的平仓开始 FIFO。
+export async function completeHistory(
+  read: ReadPage,
+  symbol: string,
+  orders: Order[],
+  positions: Position[],
+  start: number,
+  earliest: number,
+  onBackfill: () => void,
+) {
+  const held = new Map(
+    positions
+      .filter(
+        (p) => p.symbol.toUpperCase() === symbol.toUpperCase() && +p.qty > 0,
+      )
+      .map((p) => [idOf(p.positionId), p]),
+  );
+  const filled = orders.filter(isFilled);
+  const seen = new Set(filled.map((o) => o.orderId));
+  function units(qty: number) {
+    const n = Math.round(qty * 1e8);
+    if (!Number.isSafeInteger(n) || n <= 0) throw Error('成交或持仓数量无效');
+    return BigInt(n);
+  }
+  function signed(o: Order) {
+    const position = held.get(o.orderId);
+    const qty = units(filledQty(o));
+    const left = position ? units(+position.qty) : 0n;
+    if (position && (position.side !== o.side || left > qty))
+      throw Error('持仓与开仓委托不符，暂不配对');
+    return (qty - left) * (o.side === 'buy' ? 1n : -1n);
+  }
+  let net = filled.reduce((n, o) => n + signed(o), 0n);
+  if (net === 0n) return { filled, from: start };
+  onBackfill();
+  let end = start - 1;
+  const extra: Order[] = [];
+  for (let i = 0; end >= earliest; i++) {
+    const from = Math.max(earliest, end - [1, 7, 30][Math.min(i, 2)] * DAY + 1);
+    const older = (await fetchOrders(read, symbol, from, end)).filter(isFilled);
+    if (older.length && older.every((o) => seen.has(o.orderId))) break;
+    // 只取为恢复起点所需的连续历史，避免扩大用户选择的统计区间。
+    const times = new Map(
+      older.map((o) => [o.orderId, directTime(o, [])?.time]),
+    );
+    const precise = older.every((o) => times.get(o.orderId));
+    older.sort(
+      (a, b) =>
+        (precise ? times.get(b.orderId) - times.get(a.orderId) : 0) ||
+        compareIds(b.orderId, a.orderId),
+    );
+    for (const o of older) {
+      if (seen.has(o.orderId)) continue;
+      seen.add(o.orderId);
+      extra.push(o);
+      net += signed(o);
+      if (net === 0n) return { filled: [...extra.reverse(), ...filled], from };
+    }
+    end = from - 1;
+  }
+  throw Error('开平仓手数与当前持仓不符，补查后仍不完整，已跳过该品种');
 }
 
 export async function fetchLedger(
@@ -247,26 +318,36 @@ export function matchLedger(rows: LedgerRow[], qty: number, closing: boolean) {
 // 流水的 fee 可能以正数展示。余额变化已经计入费用，绝不重复扣减。
 export function settlement(
   close: LedgerRow | undefined,
-  open: LedgerRow | undefined,
+  parts: { open: LedgerRow | undefined; qty: number }[],
   qty: number,
 ) {
   if (!close || !finite(close.balanceChange)) return;
   const ratio = qty / +close.qty;
-  const part =
-    open &&
-    finite(open.balanceChange) &&
-    finite(open.cashFlow) &&
-    +open.cashFlow === 0
-      ? qty / +open.qty
-      : 0;
-  const entryChange = part ? +open.balanceChange * part : 0;
+  let entryChange = 0,
+    entrySwap = 0,
+    entryMatched = true;
+  for (const { open, qty: used } of parts) {
+    if (
+      !open ||
+      !finite(open.balanceChange) ||
+      !finite(open.cashFlow) ||
+      +open.cashFlow !== 0
+    ) {
+      entryMatched = false;
+      continue;
+    }
+    const fraction = used / +open.qty;
+    entryChange += +open.balanceChange * fraction;
+    entrySwap += (+open.swap || 0) * fraction;
+  }
+  entryChange = +entryChange.toFixed(10);
   const closingChange = +(+close.balanceChange * ratio).toFixed(10);
   const profit = +(closingChange + entryChange).toFixed(10);
   const gross = finite(close.cashFlow)
     ? +(+close.cashFlow * ratio).toFixed(10)
     : undefined;
   const swap = finite(close.swap)
-    ? +(+close.swap * ratio + (part ? (+open.swap || 0) * part : 0)).toFixed(10)
+    ? +(+close.swap * ratio + entrySwap).toFixed(10)
     : undefined;
   const fee =
     gross != null && swap != null
@@ -278,7 +359,7 @@ export function settlement(
     swap,
     fee,
     allocated: ratio < 1 - 1e-8,
-    entryMatched: part > 0,
+    entryMatched,
     entryChange,
     closingChange,
   };

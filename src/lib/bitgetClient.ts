@@ -5,6 +5,8 @@ import {
   DAY,
   fetchLedger,
   fetchOrders,
+  filledQty,
+  completeHistory,
   resolveDays,
   compareIds,
   directTime,
@@ -367,7 +369,7 @@ export class BitgetClient {
     ledger: Map<string, LedgerRow[]>,
     times: TimeMap,
   ): IBitgetCfdSyncTrade[] {
-    const EPS = 1e-8;
+    const EPS = 1e-9;
     const contractSize = +spec?.contractSize;
     const commissionRate = +spec?.commissionRate || 0;
     const fx =
@@ -407,7 +409,7 @@ export class BitgetClient {
     }
     const sorted = orders.map((o) => {
       const id = o.orderId;
-      const qty = +o.cumExecQty > 0 ? +o.cumExecQty : +o.qty;
+      const qty = filledQty(o);
       const rows = ledger.get(id) || [];
       const open = matchLedger(rows, qty, false),
         close = matchLedger(rows, qty, true);
@@ -433,7 +435,7 @@ export class BitgetClient {
     });
     // 仅在全部有可比较的时间时按时间排序，避免日期与精确时刻混排导致同日开平倒置。
     const precise = sorted.every((o) =>
-      ['execution', 'ledger'].includes(times.get(o.id)?.source),
+      ['execution', 'ledger', 'statement'].includes(times.get(o.id)?.source),
     );
     const key = (id: string) => {
       const t = times.get(id)?.time || 0;
@@ -442,8 +444,8 @@ export class BitgetClient {
     sorted.sort((a, b) => key(a.id) - key(b.id) || compareIds(a.id, b.id));
     const lots: typeof sorted = [];
     for (const order of sorted) {
-      let remaining = order.qty,
-        closeIndex = 0;
+      let remaining = order.qty;
+      const parts: { lot: typeof order; qty: number }[] = [];
       if (
         order.close &&
         lots
@@ -469,50 +471,64 @@ export class BitgetClient {
         if (index < 0) break;
         const lot = lots[index],
           qty = Math.min(remaining, lot.qty);
-        const long = lot.side === 'buy';
-        // 一笔平仓委托对应多个开仓时，不把整笔结算金额重复记到各分笔。
-        const close = order.close;
-        const settled = settlement(close, lot.open, qty);
-        const entryPrice =
-          close && +close.openPrice > 0 ? +close.openPrice : lot.price;
-        const exitPrice = order.price;
-        if (!(contractSize > 0) || (!settled && !(fx > 0)))
-          throw Error('缺少有效合约乘数或汇率，已跳过该品种');
-        const fee = settled
-          ? settled.fee
-          : this.calcCommission(spec, qty, entryPrice * fx, contractSize);
-        const gross =
-          (exitPrice - entryPrice) * qty * contractSize * (long ? 1 : -1) * fx;
-        const profit = settled?.profit ?? this.roundNumber(gross - fee, 2);
-        const notional = entryPrice * qty * contractSize * (fx || 1);
-        const id = symbol + '_' + order.id + '_' + closeIndex++;
-        trades.push({
-          id,
-          sourceOrderId: id,
-          symbol,
-          direction: long ? 'long' : 'short',
-          entryPrice,
-          exitPrice,
-          quantity: this.roundNumber(qty, 8),
-          profit,
-          gross: settled ? settled.gross : this.roundNumber(gross, 8),
-          profitPercent: this.roundNumber((profit / notional) * 100, 4),
-          fee,
-          status: 'closed',
-          entryOrderIds: [lot.id],
-          exitOrderId: order.id,
-          contractSize,
-          commissionRate,
-          lastOrderId: order.id,
-          settlement: settled,
-        });
+        parts.push({ lot, qty });
         remaining = this.roundNumber(remaining - qty, 8);
         lot.qty = this.roundNumber(lot.qty - qty, 8);
         if (lot.qty <= EPS) lots.splice(index, 1);
       }
       if (remaining > EPS && !order.close)
         lots.push({ ...order, qty: remaining });
+      if (!parts.length) continue;
+
+      // 一次平仓只生成一条交易。开仓成本按各批实际平掉的数量加权，保留全部开仓单号。
+      const qty = this.roundNumber(order.qty - remaining, 8);
+      const long = parts[0].lot.side === 'buy';
+      const close = order.close;
+      const entryPrice =
+        close && +close.openPrice > 0
+          ? +close.openPrice
+          : this.roundNumber(
+              parts.reduce((sum, p) => sum + p.lot.price * p.qty, 0) / qty,
+              10,
+            );
+      const exitPrice = order.price;
+      const settled = settlement(
+        close,
+        parts.map((p) => ({ open: p.lot.open, qty: p.qty })),
+        qty,
+      );
+      if (!(contractSize > 0) || (!settled && !(fx > 0)))
+        throw Error('缺少有效合约乘数或汇率，已跳过该品种');
+      const fee = settled
+        ? settled.fee
+        : this.calcCommission(spec, qty, entryPrice * fx, contractSize);
+      const gross =
+        (exitPrice - entryPrice) * qty * contractSize * (long ? 1 : -1) * fx;
+      const profit = settled?.profit ?? this.roundNumber(gross - fee, 2);
+      const notional = entryPrice * qty * contractSize * (fx || 1);
+      const id = symbol + '_' + order.id + '_0';
+      trades.push({
+        id,
+        sourceOrderId: id,
+        symbol,
+        direction: long ? 'long' : 'short',
+        entryPrice,
+        exitPrice,
+        quantity: qty,
+        profit,
+        gross: settled ? settled.gross : this.roundNumber(gross, 8),
+        profitPercent: this.roundNumber((profit / notional) * 100, 4),
+        fee,
+        status: 'closed',
+        entryOrderIds: parts.map((p) => p.lot.id),
+        exitOrderId: order.id,
+        contractSize,
+        commissionRate,
+        lastOrderId: order.id,
+        settlement: settled,
+      });
     }
+    if (lots.length) throw Error('开平仓未完全匹配，已停止写入该品种');
     return trades;
   }
 
@@ -637,19 +653,37 @@ export class BitgetClient {
             endTime,
           );
           totalOrders += orders.length;
+          const { filled, from } = await completeHistory(
+            read,
+            spec?.symbol || symbol,
+            orders,
+            positions,
+            startTime,
+            endTime - MAX_LOOKBACK_MS + 60000,
+            () => progress('补查跨日开仓'),
+          );
           const byId = new Map<string, LedgerRow[]>();
-          for (const row of ledger.get(symbol) || []) {
+          const rowsForSymbol = [...(ledger.get(symbol) || [])];
+          if (from < startTime && rowsForSymbol.length) {
+            try {
+              const previous = await fetchLedger(read, from, startTime - 1);
+              rowsForSymbol.push(...(previous.get(symbol) || []));
+            } catch (e) {
+              check();
+              warnings.push(
+                symbol + ' 跨日开仓流水不可用，' + (e as Error).message,
+              );
+            }
+          }
+          for (const row of rowsForSymbol) {
             if (!byId.has(row.orderId)) byId.set(row.orderId, []);
             byId.get(row.orderId).push(row);
           }
           const times: TimeMap = new Map();
-          const filled = orders.filter(
-            (o) => o.status === 'filled' || +o.cumExecQty > 0,
-          );
           for (const order of filled) {
             const id = order.orderId;
             const rows = byId.get(id) || [];
-            const qty = +order.cumExecQty > 0 ? +order.cumExecQty : +order.qty;
+            const qty = filledQty(order);
             const matched =
               matchLedger(rows, qty, true) ?? matchLedger(rows, qty, false);
             const time =
@@ -663,7 +697,7 @@ export class BitgetClient {
             await resolveDays(
               read,
               spec?.symbol || symbol,
-              startTime,
+              from,
               endTime,
               filled.map((o) => o.orderId),
               times,
@@ -678,14 +712,12 @@ export class BitgetClient {
             byId,
             times,
           );
-          const taken = new Set(
-            trades.flatMap((t) => [...t.entryOrderIds, t.exitOrderId]),
-          );
-          if (filled.some((o) => !taken.has(o.orderId)))
-            warnings.push(symbol + ' 有未配对委托，请核对开仓日期');
+          const requestedIds = new Set(orders.map((o) => o.orderId));
           if (trades.length) {
             symbolsWithOrders.push(symbol);
             for (const t of trades) {
+              if (t.status === 'closed' && !requestedIds.has(t.exitOrderId))
+                continue;
               const entry = times.get(t.entryOrderIds[0]);
               const exit = times.get(t.exitOrderId);
               t.entryTime = entry?.time;
@@ -730,7 +762,7 @@ export class BitgetClient {
     const partial = closed.filter(
       (t) => t.settlement && !t.settlement.entryMatched,
     ).length;
-    if (partial) warnings.push(partial + ' 笔仅有平仓流水，未确认开仓费用');
+    if (partial) warnings.push(partial + ' 笔未能核对全部开仓费用');
     if (allocated) warnings.push(allocated + ' 笔按平仓数量分摊同一笔流水');
     if (closed.length && !ledger.size && !warnings.length)
       warnings.push('该时间段未取得可匹配的交易流水');

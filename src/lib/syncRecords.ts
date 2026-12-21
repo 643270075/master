@@ -2,6 +2,7 @@ import {
   local,
   labels,
   estimated,
+  bitgetOrderId,
   type Trade as ITradeRecord,
 } from './journal';
 import type { TimeMap } from './bitgetHistory';
@@ -70,9 +71,19 @@ export const buildBitgetSyncPlan = (
   const previous = records.filter((t) => t.source === 'bitget');
   const knownTimes = new Map<string, TimeMap>();
   const latest = new Map<string, number>();
+  const seenExits = new Set<string>();
+  let repairFrom = now;
   for (const t of previous) {
     const symbol = t.symbol.toUpperCase();
     if (!knownTimes.has(symbol)) knownTimes.set(symbol, new Map());
+    const exit = bitgetOrderId(t, 'exit');
+    if (exit && t.status === 'closed') {
+      const key = symbol + '_' + exit;
+      const time = parseTradeTimestamp(t.exitDate);
+      if (seenExits.has(key) && time > now - 89 * BITGET_DAY_MS)
+        repairFrom = Math.min(repairFrom, time);
+      seenExits.add(key);
+    }
     for (const side of ['entry', 'exit'] as const) {
       const prefix = 'bitget-' + side + '-';
       const id = t.tags
@@ -81,8 +92,9 @@ export const buildBitgetSyncPlan = (
       const time = parseTradeTimestamp(t[side + 'Date']);
       if (!time) continue;
       latest.set(symbol, Math.max(latest.get(symbol) || 0, time));
+      // 合并平仓的入场时间只对应第一笔，不能复用到后续加仓。
       if (id)
-        knownTimes.get(symbol).set(id, {
+        knownTimes.get(symbol).set(id.split('+')[0], {
           time,
           source: t.bitget?.[side + 'Source'] || 'approximate',
         });
@@ -97,6 +109,7 @@ export const buildBitgetSyncPlan = (
         latest.has(s) ? latest.get(s) - BITGET_DAY_MS : startTime,
       ),
     );
+    startTime = Math.min(startTime, repairFrom);
     // 近期估算单也重新查流水，覆盖周末及跨日开平仓。
     for (const t of previous) {
       const exit = parseTradeTimestamp(t.exitDate);
@@ -136,16 +149,6 @@ const isTradfiOrderClosed = (order: IGateTradfiOrderItem) => {
   if (typeof order.closePnl === 'number' && Number.isFinite(order.closePnl))
     return true;
   return false;
-};
-
-const hasManualFields = (record: ITradeRecord) => {
-  return Boolean(
-    labels(record).length ||
-    record.strategy?.trim() ||
-    record.setupNotes?.trim() ||
-    record.exitNotes?.trim() ||
-    record.emotions?.trim(),
-  );
 };
 
 const mergeGateTags = (
@@ -330,30 +333,50 @@ export function mergeBitget(
       .map((t) => [entryKey(t.symbol, getBitgetOpenEntryOrderId(t)), t]),
   );
   const retained = new Map(trades.map((t) => [t.id, t]));
-  const incomingIds = new Set(items.map((t) => t.sourceOrderId));
-  const closingIds = new Set(
-    items
-      .filter((t) => t.exitOrderId)
-      .map((t) => entryKey(t.symbol, t.exitOrderId)),
-  );
-  if (
-    previous.some(
-      (t) =>
-        t.status === 'closed' &&
-        !incomingIds.has(t.sourceOrderId) &&
-        closingIds.has(
-          entryKey(
-            t.symbol,
-            t.tags
-              ?.find((x) => x.startsWith('bitget-exit-'))
-              ?.slice('bitget-exit-'.length),
-          ),
-        ),
+  // 旧版按平仓单号加分笔序号存储。只替换本轮重新配对覆盖到的记录，
+  // 不能因增量范围、接口失败或别的品种没有返回而清除历史。
+  const exits = new Map<string, IBitgetCfdSyncTradeItem>();
+  const entries = new Map<string, IBitgetCfdSyncTradeItem[]>();
+  for (const t of items) {
+    if (t.status !== 'closed') continue;
+    const key = entryKey(t.symbol, t.exitOrderId);
+    if (exits.has(key)) throw Error('同一平仓单重复返回，已暂停写入');
+    exits.set(key, t);
+    for (const id of t.entryOrderIds) {
+      const k = entryKey(t.symbol, id);
+      if (!entries.has(k)) entries.set(k, []);
+      entries.get(k).push(t);
+    }
+  }
+  const obsolete = new Map<string, ITradeRecord[]>();
+  for (const t of previous) {
+    if (t.status !== 'closed') continue;
+    const exit = bitgetOrderId(t, 'exit');
+    if (!exit) continue;
+    const key = entryKey(t.symbol, exit);
+    let replacement = exits.get(key);
+    if (!replacement) {
+      // 窗口首单曾被错当作开仓。新配对中旧开、平两个编号的角色均已翻转。
+      const priorEntry = bitgetOrderId(t, 'entry');
+      const corrected = entries.get(key);
+      if (!corrected?.length || !exits.has(entryKey(t.symbol, priorEntry)))
+        continue;
+      replacement = corrected[0];
+    }
+    if (
+      replacement.sourceOrderId === t.sourceOrderId &&
+      byId.get(t.sourceOrderId) === t
     )
-  ) {
-    throw Error(
-      '同一平仓单的分笔数量与本机不符，已暂停写入以免重复统计。请扩大同步日期范围。',
-    );
+      continue;
+    if (
+      t.bitget?.statement ||
+      (t.bitget?.settlement &&
+        (!t.bitget.settlement.allocated || !replacement.settlement))
+    )
+      throw Error('新的配对与已核对的平仓单冲突，保留本机记录');
+    if (!obsolete.has(replacement.sourceOrderId))
+      obsolete.set(replacement.sourceOrderId, []);
+    obsolete.get(replacement.sourceOrderId).push(t);
   }
   const current = new Set(
     items
@@ -370,24 +393,16 @@ export function mergeBitget(
     protectedCount = 0;
   for (const raw of items) {
     const item = mapBitgetTradeToRecord(raw);
-    const key = entryKey(
-      item.symbol,
-      raw.entryOrderIds[0] || item.sourceOrderId.split('_pos_')[1],
-    );
-    const oldOpen = opens.get(key);
+    const keys = (
+      raw.entryOrderIds.length
+        ? raw.entryOrderIds
+        : [item.sourceOrderId.split('_pos_')[1]]
+    ).map((id) => entryKey(item.symbol, id));
+    const oldOpen = opens.get(keys[0]);
     const existing =
       byId.get(item.sourceOrderId) ||
       (item.status === 'open' ? oldOpen : undefined);
-    const oldEntry = existing?.tags?.find((t) => t.startsWith('bitget-entry-'));
-    if (
-      item.status === 'closed' &&
-      oldEntry &&
-      !item.tags.includes(oldEntry) &&
-      hasManualFields(existing)
-    )
-      throw Error(
-        '开平仓配对发生变化，已停止保存以保护原有复盘。请扩大日期范围核对。',
-      );
+    const extras = obsolete.get(item.sourceOrderId) || [];
     if (existing?.bitget?.statement) {
       protectedCount++;
       continue;
@@ -401,42 +416,45 @@ export function mergeBitget(
       protectedCount++;
       continue;
     }
-    // 平仓时沿用本机持仓记录 ID，避免用户正在编辑的复盘失去关联。
-    const carryId =
-      !existing &&
-      oldOpen &&
-      item.status === 'closed' &&
-      !current.has(key) &&
-      retained.get(oldOpen.id)?.status === 'open';
-    const notes = existing || oldOpen;
+    const finishedOpens =
+      item.status === 'closed'
+        ? keys
+            .filter((k) => !current.has(k))
+            .map((k) => opens.get(k))
+            .filter((t) => t && retained.get(t.id)?.status === 'open')
+        : [];
+    const carry = existing || finishedOpens[0];
+    const notes = [
+      existing,
+      ...extras,
+      ...finishedOpens,
+      !existing && oldOpen,
+    ].filter(Boolean);
+    const combine = (
+      field: 'strategy' | 'setupNotes' | 'exitNotes' | 'emotions',
+    ) => [...new Set(notes.map((t) => t[field]).filter(Boolean))].join('\n');
     const next = {
-      ...existing,
+      ...carry,
       ...item,
-      id: existing?.id || (carryId ? oldOpen.id : item.id),
-      entryDate: item.entryDate || notes?.entryDate || '',
+      id: carry?.id || item.id,
+      entryDate: item.entryDate || notes[0]?.entryDate || '',
       exitDate: item.exitDate || existing?.exitDate || '',
-      strategy: notes?.strategy || '',
-      setupNotes: notes?.setupNotes || '',
-      exitNotes: notes?.exitNotes || '',
-      emotions: notes?.emotions || '',
-      tags: mergeBitgetTags(notes?.tags, item.tags),
+      strategy: combine('strategy'),
+      setupNotes: combine('setupNotes'),
+      exitNotes: combine('exitNotes'),
+      emotions: combine('emotions'),
+      tags: mergeBitgetTags(
+        notes.flatMap((t) => t.tags || []),
+        item.tags,
+      ),
     };
+    for (const old of [...extras, ...finishedOpens]) {
+      if (old.id !== next.id && retained.delete(old.id)) updated++;
+    }
     if (!existing || JSON.stringify(existing) !== JSON.stringify(next)) {
       retained.set(next.id, next);
-      if (existing || carryId) updated++;
+      if (carry) updated++;
       else created++;
-    }
-    if (
-      oldOpen &&
-      !current.has(key) &&
-      existing &&
-      item.status === 'closed' &&
-      retained.get(oldOpen.id)?.status === 'open' &&
-      !hasManualFields(oldOpen) &&
-      !carryId
-    ) {
-      retained.delete(oldOpen.id);
-      updated++;
     }
   }
 

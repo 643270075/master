@@ -102,7 +102,7 @@ export default function TradeDetailPage() {
                   ? '同一笔平仓流水按数量分摊'
                   : ledger.entryMatched
                     ? '按已匹配的 Bitget 流水计算'
-                    : '仅核对平仓流水，开仓费用未确认'
+                    : '开仓费用未完全核对'
                 : '估算盈亏 · 未核对平仓流水'}
           </small>
         )}
@@ -200,7 +200,7 @@ export default function TradeDetailPage() {
               : ledger
                 ? ledger.entryMatched
                   ? '计入匹配到的开仓与平仓余额变化。'
-                  : '仅计入平仓余额变化，未确认另收的开仓费用。'
+                  : '已计入平仓和能匹配的开仓余额变化，部分开仓费用未确认。'
                 : '按成交均价或委托价、合约乘数和费率估算，可能与实际成交、汇率或隔夜费用有差异。'}
           </small>
         </section>
