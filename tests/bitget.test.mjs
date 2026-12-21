@@ -796,3 +796,126 @@ test('取消补查后不再请求，不阻塞主同步', async () => {
   );
   assert.equal(calls, 1);
 });
+
+const { autoInterval, loadCandles, reviewStats, minute } =
+  await import('../src/lib/tradeChart.ts');
+
+test('CFD 历史行情使用独立只读接口，跨日分页按毫秒排序，去重并排除异常价格', async () => {
+  const client = new BitgetClient(async () => ({ demo: true }));
+  const from = atLocal('00:00:00') - minute;
+  const requests = [];
+  client.request = async (method, path, { query }) => {
+    assert.equal(method, 'GET');
+    assert.equal(path, '/api/v3/cfd/market/history-candlestick');
+    assert.equal(query.symbol, symbol);
+    assert.equal(query.side, 'buy');
+    assert.equal(query.interval, '1m');
+    assert.equal(query.limit, 100);
+    assert.ok(query.endTime - query.startTime <= 90 * minute);
+    requests.push(query);
+    const a = [String(from), '100', '104', '99', '103'];
+    return [
+      a,
+      [from + minute, 101, 100, 99, 101],
+      [from - minute, 'bad', 2, 0, 1],
+      a,
+      [from - 2 * minute, 100, 100, 100, 100],
+      [from + 33 * minute, 107, 109, 106, 107],
+    ];
+  };
+  const signal = new AbortController().signal;
+  const bars = await loadCandles(
+    (q) => client.getCandles(q, signal),
+    { symbol, side: 'buy', interval: '1m' },
+    from + 500,
+    from + 33 * minute,
+    from + DAY,
+  );
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].endTime, requests[1].startTime);
+  assert.deepEqual(
+    bars.map((b) => b.time),
+    [from - 2 * minute, from, from + 33 * minute],
+  );
+  assert.equal(bars[1].close, 103);
+  assert.equal(autoInterval(46 * 1000), '1m');
+  assert.equal(autoInterval(3 * 3600000), '15m');
+  assert.equal(autoInterval(NaN), undefined);
+});
+test('同一分钟进出、多空对称、前一小时不含入场柱、行情缺口不推断', () => {
+  const t = atLocal('10:14:00');
+  const bars = Array.from({ length: 63 }, (_, i) => ({
+    time: t + (i - 60) * minute,
+    open: 98,
+    high: 110,
+    low: 90,
+    close: 101,
+  }));
+  bars[60].high = 123;
+  bars[60].low = 93;
+  const statsFor = (data, end, short = false) =>
+    reviewStats(data, '1m', t + 10000, end, 100, short);
+  const long = statsFor(bars, t + 56000);
+  assert.equal(long.first, 60);
+  assert.equal(long.last, 60);
+  assert.deepEqual(long.excursion, { mfe: 23, mae: 7 });
+  assert.deepEqual(long.before, { position: 50, change: 3 });
+  assert.deepEqual(statsFor(bars, t + 56000, true).excursion, {
+    mfe: 7,
+    mae: 23,
+  });
+  assert.equal(statsFor(bars.slice(1), t + minute).before, undefined);
+  assert.equal(
+    statsFor(
+      bars.filter((_, i) => i !== 61),
+      t + 2 * minute,
+    ).excursion,
+    undefined,
+  );
+  assert.equal(statsFor(bars, t + 3 * minute).last, -1);
+});
+test('止盈止损来自开仓委托，合并多笔不套用单笔，核对表保留原价位', async () => {
+  const open = { ...opened, takeProfit: '127.5', stopLoss: '92.5' };
+  const close = { ...closed, takeProfit: '90', stopLoss: '130' };
+  const { items } = await simulate([open, close]);
+  const [t] = mergeBitget([], items).next;
+  assert.equal(t.bitget.takeProfit, 127.5);
+  assert.equal(t.bitget.stopLoss, 92.5);
+  t.exitDate = '2026-12-21';
+  const line =
+    'NAS100,1,做多,1,2026-12-21 10:14:10,2026-12-21 10:14:56,100,112.64,12.64,-3,0,9.64';
+  const checked = reconcile([t], header + '\n' + line).updates.get(t.id);
+  assert.equal(checked.bitget.takeProfit, 127.5);
+  assert.equal(checked.bitget.stopLoss, 92.5);
+  const old = {
+    ...checked,
+    bitget: { ...checked.bitget, takeProfit: undefined, stopLoss: undefined },
+  };
+  assert.deepEqual(mergeBitget([old], items).next, [checked]);
+  const combined = await simulate([
+    open,
+    order(2, 'buy', 110, 1),
+    order(3, 'sell', 115, 2),
+  ]);
+  assert.equal(combined.items[0].takeProfit, undefined);
+  assert.equal(combined.items[0].stopLoss, undefined);
+  const [pos] = (
+    await simulate(
+      [open],
+      [],
+      [
+        {
+          symbol,
+          positionId: '1',
+          side: 'buy',
+          qty: '1',
+          openPrice: '100',
+          takeProfit: '128',
+          stopLoss: '0',
+        },
+      ],
+    )
+  ).items;
+  assert.equal(pos.takeProfit, 128);
+  assert.equal(pos.stopLoss, undefined);
+});

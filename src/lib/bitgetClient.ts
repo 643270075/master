@@ -1,3 +1,4 @@
+import type { ChartQuery } from './tradeChart';
 import CryptoJS from 'crypto-js';
 import { getBitgetCredentials, type IBitgetCredentials } from './credentials';
 import { httpGetJson } from './http';
@@ -127,6 +128,8 @@ export interface IBitgetCfdSyncTrade {
   commissionRate: number;
   lastOrderId: string;
   settlement?: ReturnType<typeof settlement>;
+  takeProfit?: number;
+  stopLoss?: number;
   entrySource?: TimeSource;
   exitSource?: TimeSource;
   entryTime?: number | null;
@@ -320,6 +323,20 @@ export class BitgetClient {
     return payload.data as T;
   }
 
+  async getCandles(query: ChartQuery, signal: AbortSignal) {
+    return this.request<unknown>(
+      'GET',
+      '/api/v3/cfd/market/history-candlestick',
+      {
+        query: { ...query, limit: 100 },
+        signal,
+        check: () => {
+          if (signal.aborted) throw Error('已取消读取行情');
+        },
+      },
+    );
+  }
+
   async getFundDetail(credentials?: IBitgetCredentials) {
     return this.request<IBitgetCfdFundDetail>(
       'GET',
@@ -381,6 +398,12 @@ export class BitgetClient {
     const current = positions.filter(
       (p) => p.symbol.toUpperCase() === symbol && +p.qty > 0,
     );
+    const levels = (row: IBitgetCfdPosition | IBitgetCfdHistoryOrder) => ({
+      takeProfit:
+        +row.takeProfit > 0 ? this.toFiniteNumber(row.takeProfit) : undefined,
+      stopLoss:
+        +row.stopLoss > 0 ? this.toFiniteNumber(row.stopLoss) : undefined,
+    });
     const sides = new Map(orders.map((o) => [o.orderId, o.side]));
     const held = new Map<string, number>();
     for (const pos of current) {
@@ -394,6 +417,7 @@ export class BitgetClient {
         sourceOrderId: key,
         symbol,
         direction: pos.side === 'buy' ? 'long' : 'short',
+        ...levels(pos),
         entryPrice: +pos.openPrice,
         exitPrice: 0,
         quantity: +pos.qty,
@@ -428,6 +452,7 @@ export class BitgetClient {
       return {
         id,
         side: o.side,
+        ...levels(o),
         qty: qty - (held.get(id) || 0),
         price,
         open,
@@ -521,6 +546,9 @@ export class BitgetClient {
         profitPercent: this.roundNumber((profit / notional) * 100, 4),
         fee,
         status: 'closed',
+        // 仅单笔开仓有明确对应的止盈止损，不能拿一批的价格代表整仓。
+        takeProfit: parts.length === 1 ? parts[0].lot.takeProfit : undefined,
+        stopLoss: parts.length === 1 ? parts[0].lot.stopLoss : undefined,
         entryOrderIds: parts.map((p) => p.lot.id),
         exitOrderId: order.id,
         contractSize,

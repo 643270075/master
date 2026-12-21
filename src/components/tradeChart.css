@@ -1,0 +1,156 @@
+.reviewChart {
+  --chart-line: #2b384a;
+  --chart-sub: #acbdd0;
+  color: #f1f5fb;
+  background: #101722;
+  border: 1px solid var(--chart-line);
+  border-radius: 2px;
+  padding: 0 12px 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.chartHeading {
+  min-height: 50px;
+  color: var(--chart-sub);
+}
+.journal .chartHeading h2 {
+  font-size: 16px;
+  color: #f1f5fb;
+}
+.chartHeading h2 .lucide {
+  color: #78baff;
+}
+.reviewChart button {
+  min-height: 42px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  border-radius: 2px;
+}
+.reviewChart button:hover:not(:disabled),
+.reviewChart button:active:not(:disabled) {
+  background: #243148;
+}
+.reviewChart button[aria-pressed='true'] {
+  color: #94c9ff;
+  background: #203755;
+}
+.reviewChart button:focus-visible,
+.pricePlot:focus-visible {
+  outline: 2px solid #79bfff;
+}
+.chartHeading button {
+  width: 42px;
+  margin-right: -8px;
+}
+.chartPeriods,
+.chartTools {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr) 1.7fr;
+  border-block: 1px solid var(--chart-line);
+  color: var(--chart-sub);
+}
+.quoteSwitch {
+  color: #a9d3ff;
+  white-space: nowrap;
+  border-left: 1px solid var(--chart-line);
+}
+.quoteReadout {
+  padding: 10px 0 2px;
+  font-size: clamp(11px, 3.2vw, 14px);
+  font-family: var(--font-mono);
+}
+.quoteReadout .line {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 1fr;
+  text-align: right;
+  gap: 2px;
+}
+.quoteReadout .line > :first-child {
+  text-align: left;
+}
+.quoteHint,
+.chartNotes,
+.chartMessage,
+.chartFacts span {
+  color: var(--chart-sub);
+}
+.pricePlot {
+  display: block;
+  width: 100%;
+  touch-action: pan-y;
+  cursor: crosshair;
+  user-select: none;
+}
+.chartTools {
+  grid-template-columns: repeat(auto-fit, minmax(28%, 1fr));
+  border-top: none;
+}
+.chartTools .lucide {
+  width: 16px;
+}
+.chartMessage {
+  padding: 12px 0;
+}
+.priceLegend,
+.chartFacts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.priceLegend {
+  padding: 12px 0;
+}
+.priceLegend > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.priceLegend .legendTime {
+  flex-basis: 100%;
+  color: var(--chart-sub);
+  font-size: 12px;
+  line-height: 1.2;
+}
+.chartFacts > div:last-child:nth-child(odd) {
+  grid-column: 1/-1;
+}
+.priceLegend b,
+.chartFacts b {
+  font-family: var(--font-mono);
+}
+.chartFacts > div {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  padding: 10px 8px;
+  background: #172130;
+  border: 1px solid var(--chart-line);
+  border-radius: 2px;
+}
+.chartFacts b {
+  font-size: clamp(13px, 3.7vw, 16px);
+}
+.chartFacts span,
+.chartNotes {
+  font-size: 12px;
+}
+.chartNotes p {
+  margin-top: 8px;
+}
+@media (max-width: 350px) {
+  .reviewChart {
+    padding-inline: 8px;
+  }
+  .chartPeriods,
+  .priceLegend,
+  .chartTools {
+    font-size: 12px;
+  }
+  .chartFacts > div {
+    padding: 8px 5px;
+  }
+}

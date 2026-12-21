@@ -82,6 +82,8 @@ export function reconcile(records: Trade[], csv: string) {
       profitPercent: (profit / notional) * 100,
       bitget: {
         gross,
+        takeProfit: t.bitget?.takeProfit,
+        stopLoss: t.bitget?.stopLoss,
         entrySource: t.bitget?.entrySource,
         exitSource: 'statement',
         statement: { positionId, swap, orderDate },

@@ -21,6 +21,8 @@ export interface Trade {
   fees?: number;
   bitget?: {
     statement?: { positionId: string; swap: number; orderDate: string };
+    takeProfit?: number;
+    stopLoss?: number;
     gross?: number;
     entrySource?: TimeSource;
     exitSource?: TimeSource;

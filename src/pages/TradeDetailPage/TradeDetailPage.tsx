@@ -15,6 +15,7 @@ import {
   sources,
   pending,
 } from '@/lib/journal';
+import TradeChart from '@/components/TradeChart';
 import { Missing, TradeTimeDetails } from '@/components/JournalUI';
 
 export default function TradeDetailPage() {
@@ -97,6 +98,7 @@ export default function TradeDetailPage() {
           )}
         </div>
       </section>
+      <TradeChart key={t.id} t={t} />
       <section className="panel">
         <h2>成交明细</h2>
         {[

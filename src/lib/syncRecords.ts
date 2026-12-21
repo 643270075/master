@@ -241,6 +241,8 @@ const mapBitgetTradeToRecord = (
   multiplier: trade.contractSize,
   fees: trade.fee,
   bitget: {
+    takeProfit: trade.takeProfit,
+    stopLoss: trade.stopLoss,
     gross: trade.gross,
     entrySource: trade.entrySource,
     exitSource: trade.exitSource,
@@ -407,6 +409,23 @@ export function mergeBitget(
       (item.status === 'open' ? oldOpen : undefined);
     const extras = obsolete.get(item.sourceOrderId) || [];
     if (existing?.bitget?.statement) {
+      // 只为已核对的同一开仓单补充缺少的止盈止损，核对表里的成交与金额不变。
+      const meta = existing.bitget;
+      if (
+        bitgetOrderId(item, 'entry') === meta.statement.positionId &&
+        ((!meta.takeProfit && raw.takeProfit) ||
+          (!meta.stopLoss && raw.stopLoss))
+      ) {
+        retained.set(existing.id, {
+          ...existing,
+          bitget: {
+            ...meta,
+            takeProfit: meta.takeProfit ?? raw.takeProfit,
+            stopLoss: meta.stopLoss ?? raw.stopLoss,
+          },
+        });
+        updated++;
+      }
       protectedCount++;
       continue;
     }
