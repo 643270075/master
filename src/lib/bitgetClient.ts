@@ -8,6 +8,7 @@ import {
   filledQty,
   completeHistory,
   resolveDays,
+  orderTimeLookup,
   compareIds,
   directTime,
   idOf,
@@ -530,6 +531,21 @@ export class BitgetClient {
     }
     if (lots.length) throw Error('开平仓未完全匹配，已停止写入该品种');
     return trades;
+  }
+
+  async createOrderTimeLookup(signal: AbortSignal) {
+    const credentials = await this.credentialsProvider();
+    const deadline = Date.now() + 30000;
+    let remaining = 96;
+    const check = () => {
+      if (signal.aborted || Date.now() >= deadline)
+        throw Error('时间补查已结束');
+    };
+    return orderTimeLookup((path, query) => {
+      check();
+      if (remaining-- <= 0) throw Error('已达本轮时间补查上限');
+      return this.request('GET', path, { query, credentials, check, signal });
+    });
   }
 
   async syncTrades(

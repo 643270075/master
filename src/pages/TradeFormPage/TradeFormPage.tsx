@@ -15,7 +15,7 @@ import {
   labels,
   type Trade,
 } from '@/lib/journal';
-import { Tabs, Missing } from '@/components/JournalUI';
+import { Tabs, Missing, TradeTimeDetails } from '@/components/JournalUI';
 
 const stamp = "yyyy-MM-dd'T'HH:mm";
 const now = () => format(new Date(), stamp);
@@ -263,13 +263,8 @@ export default function TradeFormPage() {
           >
             恢复原笔记
           </button>
-          <small>
-            {local(
-              t.entryDate,
-              t.entryDate?.length === 10 ? 'yyyy-MM-dd' : 'yyyy-MM-dd HH:mm',
-            )}{' '}
-            · {synced ? '成交数据由交易所同步' : '仅更新复盘信息'}
-          </small>
+          <TradeTimeDetails t={t} />
+          <small>{synced ? '成交数据由交易所同步' : '仅更新复盘信息'}</small>
         </section>
       ) : (
         <>

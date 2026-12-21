@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { SlidersHorizontal, Search, X } from 'lucide-react';
+import { useTimeLookup } from '@/lib/SyncProvider';
 import { useJournal } from '@/lib/JournalProvider';
 import { useTradeSourceView } from '@/lib/tradeSource';
 import {
@@ -72,6 +73,29 @@ export default function TradesPage() {
       (get('status') === 'pending' ? pending(t) : t.status === get('status'))
     );
   });
+  const visible = results.slice(0, limit);
+  // 快速滑过时不逐笔补查，停下后只处理屏幕附近的记录。
+  const [inView, setInView] = useState<Set<string>>(null);
+  const listKey = JSON.stringify(visible.map((t) => t.id));
+  useEffect(() => {
+    if (!('IntersectionObserver' in window)) return;
+    const ids = new Set<string>();
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const id = entry.target.getAttribute('data-time-id');
+        if (entry.isIntersecting) ids.add(id);
+        else ids.delete(id);
+      }
+      setInView(new Set(ids));
+    });
+    document
+      .querySelectorAll('[data-time-id]')
+      .forEach((row) => observer.observe(row));
+    return () => observer.disconnect();
+  }, [listKey]);
+  const checking = useTimeLookup(
+    inView ? visible.filter((t) => inView.has(t.id)) : visible,
+  );
   const types = ['', 'open', 'closed', 'pending'];
   const s = stats(results);
   const active = [
@@ -221,26 +245,30 @@ export default function TradesPage() {
           </small>
         )}
       </section>
-      {group(results.slice(0, limit), (t) => groupDay(t) || '时间未知').map(
-        ([k, items]) => (
-          <section className="panel" key={k}>
-            <div className="line groupTitle">
-              <h2>{local(k, 'yyyy年M月d日') || k}</h2>
-              {k !== '时间未知' && (
-                <Link
-                  className="textBtn"
-                  to={'/review?date=' + k + (calendar ? '&calendar=1' : '')}
-                >
-                  当日复盘
-                </Link>
-              )}
-            </div>
-            {items.map((t) => (
-              <TradeRow key={t.id} t={t} grouped={!calendar} />
-            ))}
-          </section>
-        ),
-      )}
+      {group(visible, (t) => groupDay(t) || '时间未知').map(([k, items]) => (
+        <section className="panel" key={k}>
+          <div className="line groupTitle">
+            <h2>{local(k, 'yyyy年M月d日') || k}</h2>
+            {k !== '时间未知' && (
+              <Link
+                className="textBtn"
+                to={'/review?date=' + k + (calendar ? '&calendar=1' : '')}
+              >
+                当日复盘
+              </Link>
+            )}
+          </div>
+          {items.map((t) => (
+            <TradeRow
+              key={t.id}
+              t={t}
+              grouped={!calendar}
+              showTimes
+              checking={checking === t.id}
+            />
+          ))}
+        </section>
+      ))}
       {results.length > limit && (
         <button
           className="secondaryBtn"

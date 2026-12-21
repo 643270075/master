@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowDownRight,
@@ -7,6 +7,8 @@ import {
   ChevronDown,
   NotebookPen,
 } from 'lucide-react';
+import { useSync, useTimeLookup } from '@/lib/SyncProvider';
+import { tradeTimes } from '@/lib/tradeTimes';
 import { useTradeSourceView, type TradeSourceView } from '@/lib/tradeSource';
 import {
   at,
@@ -104,30 +106,32 @@ export function TradeRow({
   t,
   review = false,
   grouped = false,
+  showTimes = false,
+  checking = false,
 }: {
   t: Trade;
   review?: boolean;
   grouped?: boolean;
+  showTimes?: boolean;
+  checking?: boolean;
 }) {
   const long = t.direction === 'long';
-  const source = closed(t) ? t.bitget?.exitSource : t.bitget?.entrySource;
-  const orderId = bitgetOrderId(t, closed(t) ? 'exit' : 'entry');
-  const exact =
-    at(t)?.length > 10 &&
-    (t.source !== 'bitget' ||
-      source === 'execution' ||
-      source === 'ledger' ||
-      source === 'statement');
-  const when = exact
-    ? local(at(t), grouped ? 'HH:mm:ss' : 'MM/dd HH:mm')
-    : local(at(t), 'MM/dd');
-  const showId = grouped && !exact && !!orderId;
+  const { orderTimes } = useSync();
+  const { entry, exit, elapsed } = tradeTimes(t, orderTimes || {});
+  const done = closed(t);
+  const orderId = bitgetOrderId(t, done ? 'exit' : 'entry');
+  const showId = grouped && !!orderId;
+  const stamp = done ? exit : entry;
+  const date = local(at(t), 'MM/dd');
   const caption = showId
-    ? (closed(t) ? '平仓号 ' : '开仓号 ') + orderId
-    : when || '时间未知';
+    ? (done ? '平仓号 ' : '开仓号 ') + orderId
+    : (showTimes || !stamp.known ? date : date + ' ' + stamp.short) ||
+      '时间未知';
+  const overnight = done && entry.day && exit.day && entry.day !== exit.day;
   return (
     <Link
-      className="tradeRow"
+      className={showTimes ? 'tradeRow withTimes' : 'tradeRow'}
+      data-time-id={showTimes && t.source === 'bitget' ? t.id : undefined}
       to={
         '/trades/' + encodeURIComponent(t.id) + (review ? '/edit?review=1' : '')
       }
@@ -160,9 +164,72 @@ export function TradeRow({
         )}
       </div>
       <ChevronRight className="muted" size={16} />
+      {showTimes && (
+        <div className="tradeTimes">
+          <div>
+            <small>入场{overnight && ' ' + local(entry.day, 'MM/dd')}</small>
+            <span>
+              {entry.known ? entry.short : checking ? '补查中…' : '—'}
+            </span>
+          </div>
+          <div>
+            <small>平仓</small>
+            <span>
+              {!done
+                ? '持仓中'
+                : exit.known
+                  ? exit.short
+                  : checking
+                    ? '补查中…'
+                    : '—'}
+            </span>
+          </div>
+          <div>
+            <small>持仓时长</small>
+            <span>{elapsed}</span>
+          </div>
+        </div>
+      )}
     </Link>
   );
 }
+export function TradeTimeDetails({ t }: { t: Trade }) {
+  const { orderTimes } = useSync();
+  const checking = useTimeLookup([t]);
+  const done = closed(t);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (done) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [done]);
+  const { entry, exit, elapsed, note } = tradeTimes(t, orderTimes || {}, now);
+  return (
+    <div>
+      <div className="stat">
+        <small>入场时间</small>
+        <b>{entry.full}</b>
+      </div>
+      <div className="stat">
+        <small>平仓时间</small>
+        <b>{done ? exit.full : '持仓中'}</b>
+      </div>
+      <div className="stat">
+        <small>持仓时长</small>
+        <b>{elapsed}</b>
+      </div>
+      {checking ? (
+        <small role="status">正在补查 Bitget 委托时间…</small>
+      ) : (
+        (!entry.known || (done && !exit.known)) && (
+          <small>缺少具体时刻，暂时无法计算持仓时长。</small>
+        )
+      )}
+      {note && <p className="hint">{note}</p>}
+    </div>
+  );
+}
+
 export function Missing() {
   return (
     <Empty title="找不到这笔交易">

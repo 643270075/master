@@ -644,3 +644,155 @@ test('两笔持仓合并平仓，迁移两笔持仓笔记并保留单一平仓�
   assert.equal(merged[0].entryPrice, 105);
   assert.deepEqual(mergeBitget(merged, items).next, merged);
 });
+
+const { tradeTimes, missingOrders } = await import('../src/lib/tradeTimes.ts');
+const { orderTimeLookup } = await import('../src/lib/bitgetHistory.ts');
+const dayTrade = {
+  source: 'bitget',
+  status: 'closed',
+  symbol,
+  tags: ['bitget-entry-1+3', 'bitget-exit-2'],
+  entryDate: '2026-12-21',
+  exitDate: '2026-12-21',
+  bitget: { entrySource: 'day', exitSource: 'day' },
+};
+const atLocal = (time) => +new Date('2026-12-21T' + time);
+const cached = {
+  NAS100: {
+    1: atLocal('10:14:10'),
+    2: atLocal('10:14:56'),
+    3: atLocal('10:14:30'),
+  },
+};
+
+test('旧缓存按品种、委托号和本地日期复用，合并开仓取第一笔，缺失时不补零点', () => {
+  const display = tradeTimes(dayTrade, cached);
+  assert.equal(display.entry.short, '约10:14:10');
+  assert.equal(display.exit.short, '约10:14:56');
+  assert.equal(display.elapsed, '约46秒');
+  assert.deepEqual(missingOrders(dayTrade, cached), []);
+  assert.deepEqual(
+    missingOrders(dayTrade, {}).map((o) => o.orderId),
+    ['1', '2'],
+  );
+  assert.equal(
+    tradeTimes({ ...dayTrade, symbol: 'OTHER' }, cached).entry.short,
+    '—',
+  );
+  const stale = tradeTimes({ ...dayTrade, entryDate: '2026-12-20' }, cached);
+  assert.equal(stale.entry.full, '2026-12-20 · 仅日期');
+  assert.equal(stale.elapsed, '—');
+  assert.equal(dayTrade.exitDate, '2026-12-21');
+  const plan = buildBitgetSyncPlan([{ ...dayTrade, bitget: undefined }], {
+    mode: 'incremental',
+  });
+  assert.equal(plan.params.knownTimes.get(symbol).get('1').source, 'day');
+});
+
+test('核对表的下单时间只用于估算，跨午夜正确计时，成交时间优先', () => {
+  const checked = {
+    ...dayTrade,
+    entryDate: '2026-12-18',
+    exitDate: '2026-12-19T00:29:51',
+    bitget: {
+      entrySource: 'day',
+      exitSource: 'statement',
+      statement: { orderDate: '2026-12-18T23:56:51' },
+    },
+  };
+  const display = tradeTimes(checked);
+  assert.equal(display.entry.short, '约23:56:51');
+  assert.equal(display.exit.short, '00:29:51');
+  assert.equal(display.elapsed, '约33分');
+  assert.match(display.note, /下单时间/);
+  assert.deepEqual(missingOrders(checked, {}), []);
+  const precise = tradeTimes(
+    {
+      ...checked,
+      entryDate: '2026-12-18T23:56:54',
+      bitget: { ...checked.bitget, entrySource: 'execution' },
+    },
+    cached,
+  );
+  assert.equal(precise.elapsed, '32分57秒');
+  assert.equal(precise.entry.short, '23:56:54');
+});
+
+test('旧估算、资金流水、未平仓、异常顺序和秒级交易', () => {
+  const t = {
+    ...dayTrade,
+    entryDate: '2026-12-21T10:14:10',
+    exitDate: '2026-12-21T10:14:56',
+    bitget: { entrySource: 'approximate', exitSource: 'ledger' },
+  };
+  assert.equal(tradeTimes(t).entry.short, '约10:14:10');
+  assert.match(tradeTimes(t).exit.full, /流水/);
+  assert.equal(
+    tradeTimes({ ...t, status: 'open', exitDate: '' }, {}, atLocal('10:15:16'))
+      .elapsed,
+    '约1分6秒',
+  );
+  assert.equal(
+    tradeTimes({ ...t, exitDate: '2026-12-21T10:14:00' }).elapsed,
+    '—',
+  );
+  assert.equal(
+    tradeTimes({ ...t, source: 'manual', bitget: undefined }).elapsed,
+    '46秒',
+  );
+  assert.equal(
+    tradeTimes({ ...t, source: 'gate', bitget: undefined }).entry.short,
+    '10:14:10',
+  );
+});
+
+test('按需补查共享区间，校验最终秒，拒绝忽略时间筛选或缺失的订单', async () => {
+  const start = atLocal('00:00:00');
+  const findTime = (fn) =>
+    orderTimeLookup(async (_, q) => ({ list: fn(q) }), start + DAY);
+  const orders = [
+    { ...opened, time: atLocal('10:14:10.255') },
+    { ...closed, time: atLocal('10:14:56.999') },
+  ];
+  const [a, b] = missingOrders(dayTrade, {});
+  let calls = 0;
+  const find = findTime((q) => {
+    calls++;
+    return orders.filter((o) => o.time >= q.startTime && o.time <= q.endTime);
+  });
+  assert.equal(await find(a), atLocal('10:14:10'));
+  assert.equal(await find(b), atLocal('10:14:56'));
+  assert.ok(calls < 30);
+  const count = calls;
+  assert.equal(await find(a), atLocal('10:14:10'));
+  assert.equal(calls, count);
+  assert.equal(await findTime(() => orders)(a), undefined);
+  assert.equal(await findTime(() => [])(b), undefined);
+  assert.equal(
+    await findTime((q) =>
+      q.endTime - q.startTime >= 1000 &&
+      q.startTime <= orders[0].time &&
+      orders[0].time <= q.endTime
+        ? [opened]
+        : [],
+    )(a),
+    undefined,
+  );
+});
+
+test('取消补查后不再请求，不阻塞主同步', async () => {
+  const controller = new AbortController();
+  const client = new BitgetClient(async () => ({ demo: true }));
+  let calls = 0;
+  client.request = async () => {
+    calls++;
+    controller.abort();
+    return { list: [opened] };
+  };
+  const find = await client.createOrderTimeLookup(controller.signal);
+  await assert.rejects(
+    find({ symbol, orderId: '1', start: now - DAY }),
+    /补查已结束/,
+  );
+  assert.equal(calls, 1);
+});

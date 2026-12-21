@@ -18,6 +18,7 @@ import {
   type SyncOptions,
 } from './syncRecords';
 import type { Trade } from './journal';
+import { useOrderTimes } from './useOrderTimes';
 
 const exchanges = ['bitget', 'gate'] as const;
 type Exchange = (typeof exchanges)[number];
@@ -35,7 +36,7 @@ const idle: Status = { phase: 'idle', message: '' };
 const cooldown = 60000;
 export const isSyncing = (status: Status) =>
   status.phase === 'running' || status.phase === 'saving';
-type SyncContext = {
+type SyncContext = ReturnType<typeof useOrderTimes> & {
   status: Record<Exchange, Status>;
   start: (source: Exchange, options?: SyncOptions) => void;
   cancel: (source: Exchange) => void;
@@ -44,8 +45,56 @@ type SyncContext = {
 const Context = createContext<SyncContext>(null);
 export const useSync = () => useContext(Context);
 
+// 列表按展示顺序补查。切到详情时立即中止原队列，优先查询这一笔。
+export function useTimeLookup(rows: Trade[]) {
+  const { readLatest } = useJournal();
+  const { status, orderTimes, lookup } = useSync();
+  const [checking, setChecking] = useState('');
+  const ready = orderTimes != null;
+  const ids = JSON.stringify(
+    rows.filter((t) => t?.source === 'bitget').map((t) => t.id),
+  );
+  const { phase, time } = status.bitget;
+  useEffect(() => {
+    setChecking('');
+    if (!ready || ids === '[]' || (phase !== 'done' && phase !== 'partial'))
+      return;
+    let controller: AbortController;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = () => {
+      clearTimeout(timer);
+      controller?.abort();
+      setChecking('');
+      if (document.hidden) return;
+      controller = new AbortController();
+      const { signal } = controller;
+      timer = setTimeout(() => {
+        const current = new Map(readLatest().map((t) => [t.id, t]));
+        const trades = (JSON.parse(ids) as string[])
+          .map((id) => current.get(id))
+          .filter(Boolean);
+        // 补查失败仍显示已知日期，不影响同步状态和已保存交易。
+        lookup(trades, signal, setChecking)
+          .catch(() => {})
+          .finally(() => {
+            if (!signal.aborted) setChecking('');
+          });
+      }, 250);
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearTimeout(timer);
+      controller?.abort();
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [ids, ready, phase, time, lookup, readLatest]);
+  return checking;
+}
+
 export function SyncProvider({ children }: { children: ReactNode }) {
   const { applySync, readLatest } = useJournal();
+  const clock = useOrderTimes();
   const [status, setStatus] = useState({ bitget: idle, gate: idle });
   const tasks = useRef<Partial<Record<Exchange, Task>>>({});
   const lastAttempt = useRef({ bitget: 0, gate: 0 });
@@ -218,7 +267,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   }, [run]);
   return (
     <Context.Provider
-      value={{ status, start: run, cancel, credentialsChanged }}
+      value={{ ...clock, status, start: run, cancel, credentialsChanged }}
     >
       {children}
     </Context.Provider>

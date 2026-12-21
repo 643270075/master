@@ -1,6 +1,5 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { PencilLine, Trash2 } from 'lucide-react';
-import { parseISO } from 'date-fns';
 import { toast } from 'sonner';
 import { useJournal } from '@/lib/JournalProvider';
 import {
@@ -16,7 +15,7 @@ import {
   sources,
   pending,
 } from '@/lib/journal';
-import { Missing } from '@/components/JournalUI';
+import { Missing, TradeTimeDetails } from '@/components/JournalUI';
 
 export default function TradeDetailPage() {
   const { id } = useParams(),
@@ -29,34 +28,6 @@ export default function TradeDetailPage() {
     manual = t.source === 'manual';
   const ledger = t.bitget?.settlement;
   const statement = t.bitget?.statement;
-  const timeText = (v: string, source?: string) => {
-    if (!v) return '—';
-    if (source === 'day' || v.length === 10) return local(v) + ' · 仅日期';
-    const value = local(v, 'yyyy-MM-dd HH:mm:ss');
-    if (
-      t.source !== 'bitget' ||
-      source === 'execution' ||
-      source === 'statement'
-    )
-      return value;
-    return value + (source === 'ledger' ? ' · 流水' : ' · 估算');
-  };
-  const duration =
-    t.entryDate?.length === 10 || t.exitDate?.length === 10
-      ? NaN
-      : Math.floor(
-          ((done ? +parseISO(t.exitDate) : Date.now()) -
-            +parseISO(t.entryDate)) /
-            60000,
-        );
-  const elapsed =
-    duration >= 0
-      ? (duration >= 1440 ? Math.floor(duration / 1440) + ' 天 ' : '') +
-        Math.floor((duration % 1440) / 60) +
-        ' 时 ' +
-        (duration % 60) +
-        ' 分'
-      : '—';
   async function remove() {
     if (
       !window.confirm(
@@ -130,10 +101,7 @@ export default function TradeDetailPage() {
         <h2>成交明细</h2>
         {[
           ['入场价格', number(t.entryPrice)],
-          ['入场时间', timeText(t.entryDate, t.bitget?.entrySource)],
-          ['出场价格', done ? number(t.exitPrice) : ''],
-          ['出场时间', timeText(t.exitDate, t.bitget?.exitSource)],
-          ['持仓时长', elapsed],
+          ['平仓价格', done ? number(t.exitPrice) : ''],
           ['数量', number(t.quantity)],
           ...(manual
             ? [
@@ -147,6 +115,7 @@ export default function TradeDetailPage() {
             <b>{v || '—'}</b>
           </div>
         ))}
+        <TradeTimeDetails t={t} />
       </section>
       {done && t.source === 'bitget' && (
         <section className="panel">

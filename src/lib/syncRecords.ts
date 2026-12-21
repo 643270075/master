@@ -96,7 +96,10 @@ export const buildBitgetSyncPlan = (
       if (id)
         knownTimes.get(symbol).set(id.split('+')[0], {
           time,
-          source: t.bitget?.[side + 'Source'] || 'approximate',
+          source:
+            t[side + 'Date'].length === 10
+              ? 'day'
+              : t.bitget?.[side + 'Source'] || 'approximate',
         });
     }
   }
