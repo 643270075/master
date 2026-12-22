@@ -13,10 +13,12 @@ import { useTradeSourceView, type TradeSourceView } from '@/lib/tradeSource';
 import {
   at,
   bitgetOrderId,
-  hasTradeProfit,
+  displayableProfit,
+  inferredEntry,
   closed,
   local,
   money,
+  number,
   pending,
   percent,
   sources,
@@ -119,6 +121,8 @@ export function TradeRow({
   const done = closed(t);
   const orderId = bitgetOrderId(t, done ? 'exit' : 'entry');
   const showId = grouped && !!orderId;
+  const showProfit = displayableProfit(t);
+  const inferred = inferredEntry(t);
   const stamp = done ? exit : entry;
   const date = local(at(t), 'MM/dd');
   const caption = showId
@@ -126,6 +130,11 @@ export function TradeRow({
     : (showTimes || !stamp.known ? date : date + ' ' + stamp.short) ||
       '时间未知';
   const overnight = done && entry.day && exit.day && entry.day !== exit.day;
+  const partialTimes =
+    done && t.source === 'bitget' && (!entry.known || !exit.known);
+  const showEntryPrice = partialTimes && !entry.known && t.entryPrice > 0;
+  const showExitPrice = partialTimes && !exit.known && t.exitPrice > 0;
+  const showQuantity = partialTimes && t.quantity > 0;
   return (
     <Link
       className={showTimes ? 'tradeRow withTimes' : 'tradeRow'}
@@ -147,16 +156,22 @@ export function TradeRow({
       <div className="end">
         {closed(t) ? (
           <>
-            {hasTradeProfit(t) ? (
+            {showProfit ? (
               <b className={tone(t.profit)}>{money(t.profit)}</b>
             ) : (
               <b className="muted">—</b>
             )}
             <small>
-              {pending(t) ? '待复盘' : ''}
-              {hasTradeProfit(t)
-                ? (pending(t) ? ' · ' : '') + percent(t.profitPercent)
-                : ''}
+              {[
+                inferred && showProfit && '估算',
+                pending(t) && '待复盘',
+                !inferred &&
+                  showProfit &&
+                  Number.isFinite(t.profitPercent) &&
+                  percent(t.profitPercent),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </small>
           </>
         ) : (
@@ -167,16 +182,28 @@ export function TradeRow({
       {showTimes && (
         <div className="tradeTimes">
           <div>
-            <small>入场{overnight && ' ' + local(entry.day, 'MM/dd')}</small>
-            <span>{entry.short}</span>
+            <small>
+              {showEntryPrice
+                ? inferred
+                  ? '参考入场价'
+                  : '入场价'
+                : '入场' + (overnight ? ' ' + local(entry.day, 'MM/dd') : '')}
+            </small>
+            <span>{showEntryPrice ? number(t.entryPrice) : entry.short}</span>
           </div>
           <div>
-            <small>平仓</small>
-            <span>{done ? exit.short : '持仓中'}</span>
+            <small>{showExitPrice ? '平仓价' : '平仓'}</small>
+            <span>
+              {showExitPrice
+                ? number(t.exitPrice)
+                : done
+                  ? exit.short
+                  : '持仓中'}
+            </span>
           </div>
           <div>
-            <small>持仓时长</small>
-            <span>{elapsed}</span>
+            <small>{showQuantity ? '数量' : '持仓时长'}</small>
+            <span>{showQuantity ? number(t.quantity) : elapsed}</span>
           </div>
         </div>
       )}

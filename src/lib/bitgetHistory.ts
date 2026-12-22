@@ -251,7 +251,8 @@ export function orderTimeLookup(read: ReadPage, now = Date.now()) {
     if (from < now - 90 * DAY + 60000 || to < from) return;
     let first = true;
     while (to - from >= 1000) {
-      const mid = from + Math.floor((to - from + 1) / 2);
+      // 分界落在整秒上，避免区间横跨两秒时把时间取到上一秒。
+      const mid = from + Math.ceil(Math.floor((to - from) / 1000) / 2) * 1000;
       const newer = await contains(symbol, id, mid, to);
       if (first && newer === (await contains(symbol, id, from, mid - 1)))
         return;
@@ -259,8 +260,7 @@ export function orderTimeLookup(read: ReadPage, now = Date.now()) {
       if (newer) from = mid;
       else to = mid - 1;
     }
-    if (await contains(symbol, id, from, to))
-      return Math.floor((from + (to - from) / 2) / 1000) * 1000;
+    if (await contains(symbol, id, from, to)) return from;
   };
 }
 

@@ -102,9 +102,19 @@ export function ordered(list: Trade[]) {
 }
 export const closed = (t: Trade) => t.status === 'closed';
 export const pending = (t: Trade) => closed(t) && !t.exitNotes?.trim();
-export const hasTradeProfit = (t: Trade) =>
+export const inferredEntry = (t: Trade) =>
   closed(t) &&
-  !(t.source === 'bitget' && t.bitget?.ambiguous && !t.bitget.statement);
+  t.source === 'bitget' &&
+  !!t.bitget?.ambiguous &&
+  !t.bitget.statement;
+// 单笔可以展示明确标注的估算值，但不能拿未确定开仓的盈亏计算胜率或汇总。
+export const displayableProfit = (t: Trade) =>
+  closed(t) &&
+  Number.isFinite(t.profit) &&
+  (!inferredEntry(t) ||
+    (t.entryPrice > 0 && t.exitPrice > 0 && t.quantity > 0));
+export const hasTradeProfit = (t: Trade) =>
+  displayableProfit(t) && !inferredEntry(t);
 export const systemTag = (s: string) => /^(bitget|gate)(-|$)|^tradfi$/.test(s);
 export const labels = (t: Trade) =>
   t.tags?.filter((x) => t.source === 'manual' || !systemTag(x)) || [];

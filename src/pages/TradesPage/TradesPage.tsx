@@ -211,7 +211,7 @@ export default function TradesPage() {
             {s.omitted > 0 && (
               <>
                 <br />
-                盈亏已统计 {s.count} 笔
+                {s.omitted} 笔未计入盈亏
               </>
             )}
           </small>

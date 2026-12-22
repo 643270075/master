@@ -2,7 +2,7 @@ import { parseISO, format } from 'date-fns';
 import {
   bitgetOrderId,
   closed,
-  hasTradeProfit,
+  inferredEntry,
   ordered,
   type Trade,
 } from './journal';
@@ -24,11 +24,7 @@ export function orderTimeTargets(
     if (t.source !== 'bitget') continue;
     const symbol = t.symbol.toUpperCase();
     for (const side of ['exit', 'entry'] as const) {
-      if (
-        (side === 'exit' && !closed(t)) ||
-        (side === 'entry' && closed(t) && !hasTradeProfit(t))
-      )
-        continue;
+      if (side === 'exit' && !closed(t)) continue;
       const m = moment(t, side, cache);
       if (!m.day || m.known) continue;
       const id = bitgetOrderId(t, side).split('+')[0];
@@ -43,16 +39,6 @@ export function orderTimeTargets(
 
 function moment(t: Trade, side: Side, cache: OrderTimes) {
   const entry = side === 'entry';
-  if (entry && closed(t) && !hasTradeProfit(t))
-    return {
-      time: NaN,
-      origin: '',
-      approximate: false,
-      known: false,
-      day: '',
-      short: '—',
-      full: '—',
-    };
   const raw = entry ? t.entryDate : t.exitDate;
   const source = entry ? t.bitget?.entrySource : t.bitget?.exitSource;
   const date = parseISO(raw || '');
@@ -66,7 +52,9 @@ function moment(t: Trade, side: Side, cache: OrderTimes) {
     source === 'ledger';
   let time = timed ? +date : NaN;
   let origin = timed && source === 'ledger' ? '流水' : '';
-  const approximate = bitget && !(timed && confirmed);
+  // 委托本身的时间可以精确，但它和本次平仓的对应关系仍可能只是推断。
+  const approximate =
+    (entry && inferredEntry(t)) || (bitget && !(timed && confirmed));
   if (approximate) {
     const order = entry && t.bitget?.statement?.orderDate;
     const id = bitgetOrderId(t, side).split('+')[0];
@@ -133,11 +121,13 @@ export function tradeTimes(t: Trade, cache: OrderTimes = {}, now = Date.now()) {
   const note =
     span < 0
       ? '时间顺序异常，暂不计算持仓时长。'
-      : entry.origin === '下单'
-        ? '入场时间和持仓时长按核对表的下单时间估算，挂单等待时间也算在内。'
-        : (entry.known && entry.approximate) ||
-            (done && exit.known && exit.approximate)
-          ? '标“约”的时间来自历史委托区间，可能与实际成交时间有偏差。'
-          : '';
+      : inferredEntry(t)
+        ? '多笔仓位同时存在，入场时间和持仓时长按推测的开仓单估算。'
+        : entry.origin === '下单'
+          ? '入场时间和持仓时长按核对表的下单时间估算，挂单等待时间也算在内。'
+          : (entry.known && entry.approximate) ||
+              (done && exit.known && exit.approximate)
+            ? '标“约”的时间来自历史委托区间，可能与实际成交时间有偏差。'
+            : '';
   return { entry, exit, elapsed, note };
 }

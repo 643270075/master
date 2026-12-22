@@ -721,6 +721,7 @@ body {
   font-size: 12px;
 }
 .tradeTimes span {
+  overflow-wrap: anywhere;
   font-size: clamp(12px, 3.65vw, 15px);
   font-weight: 540;
 }

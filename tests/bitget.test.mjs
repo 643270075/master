@@ -190,7 +190,7 @@ test('只有日期的委托按时间区间定位至一秒左右，相同查询�
     };
   }, now);
   const first = await lookup(symbol, opened.orderId, day);
-  assert.ok(Math.abs(first - stamp) <= 1000);
+  assert.equal(first, Math.floor(stamp / 1000) * 1000);
   const count = requests;
   assert.equal(await lookup(symbol, closed.orderId, day), first);
   assert.equal(requests, count);
@@ -203,6 +203,28 @@ test('只有日期的委托按时间区间定位至一秒左右，相同查询�
     ),
     undefined,
   );
+});
+test('委托定位以整秒分界，整秒成交、秒末成交和当天最后一秒不串秒', async () => {
+  const day = +new Date(2026, 11, 22);
+  const stamps = [
+    '00:00:00.000',
+    '22:58:07.000',
+    '23:06:15.999',
+    '23:59:59.999',
+  ].map((t) => +new Date('2026-12-22T' + t));
+  const lookup = orderTimeLookup(
+    async (_, q) =>
+      stamps.flatMap((ts, i) =>
+        ts >= q.startTime && ts <= q.endTime ? [order(i + 1)] : [],
+      ),
+    day + DAY,
+  );
+  for (const [i, ts] of stamps.entries()) {
+    assert.equal(
+      await lookup(symbol, String(i + 1), day),
+      Math.floor(ts / 1000) * 1000,
+    );
+  }
 });
 test('未核对的金额仍只显示正负号，缺少可统计金额时显示空值', async () => {
   const { profitTotal, stats } = await import('../src/lib/journal.ts');
@@ -710,7 +732,10 @@ test('两笔持仓合并平仓，迁移两笔持仓笔记并保留单一平仓�
   assert.deepEqual(mergeBitget(merged, items).next, merged);
 });
 
-const { tradeTimes } = await import('../src/lib/tradeTimes.ts');
+const { tradeTimes, orderTimeTargets } =
+  await import('../src/lib/tradeTimes.ts');
+const { displayableProfit, inferredEntry, hasTradeProfit } =
+  await import('../src/lib/journal.ts');
 const dayTrade = {
   source: 'bitget',
   status: 'closed',
@@ -1077,9 +1102,14 @@ test('同向三仓无流水时标记整组，按仓位与平仓号成组修正�
     },
   };
   const times = tradeTimes(previous[0], sources);
-  assert.equal(times.entry.short, '—');
+  assert.equal(times.entry.short, '约16:36:56');
   assert.equal(times.exit.short, '约17:10:48');
-  assert.equal(times.elapsed, '—');
+  assert.equal(times.elapsed, '约33分52秒');
+  assert.match(times.note, /估算/);
+  assert.ok(previous.every(displayableProfit));
+  assert.ok(previous.every(inferredEntry));
+  assert.ok(!previous.some(hasTradeProfit));
+  assert.equal(displayableProfit({ ...previous[0], profit: null }), false);
   assert.throws(
     () => reconcile(previous, linkedCsv.split('\n').slice(0, 2).join('\n')),
     /成组/,
@@ -1122,6 +1152,117 @@ test('同向三仓无流水时标记整组，按仓位与平仓号成组修正�
     ['2301012', '2303375', '2303394'],
   );
   assert.deepEqual(mergeBitget(fixed, again.items).next, fixed);
+});
+test('同向仓位仅有平仓时间时仍查开仓号，缓存按单号复用，不把推断当成交', () => {
+  const t = {
+    ...dayTrade,
+    entryDate: '2026-12-22',
+    exitDate: '2026-12-22',
+    bitget: { ...dayTrade.bitget, ambiguous: true },
+    tags: ['bitget-entry-100', 'bitget-exit-2320799'],
+  };
+  const clock = +new Date('2026-12-23T00:24:00');
+  const cache = { NAS100: { 2320799: +new Date('2026-12-22T23:18:12') } };
+  assert.deepEqual(
+    orderTimeTargets([t, t], cache, clock).map((x) => x.id),
+    ['100'],
+  );
+  cache.NAS100[100] = +new Date('2026-12-22T23:10:02');
+  assert.deepEqual(orderTimeTargets([t], cache, clock), []);
+  assert.equal(tradeTimes(t, cache).elapsed, '约8分10秒');
+  const direct = {
+    ...t,
+    entryDate: '2026-12-22T23:10:00',
+    exitDate: '2026-12-22T23:18:12',
+    bitget: {
+      ambiguous: true,
+      entrySource: 'execution',
+      exitSource: 'execution',
+    },
+  };
+  assert.equal(tradeTimes(direct, cache).entry.short, '约23:10:00');
+  assert.equal(tradeTimes(direct, cache).exit.short, '23:18:12');
+  assert.equal(tradeTimes(direct, cache).elapsed, '约8分12秒');
+});
+
+test('两笔同向仓位反序平仓，普通流水不全时自动补齐、去重、保留原复盘', async () => {
+  const orders = [
+    order(100),
+    order(101, 'buy', 111),
+    order(2320698, 'sell', 120),
+    order(2320799, 'sell', 119),
+  ];
+  const rows = [
+    { ...entry, orderId: '100', ts: now - 240000 },
+    { ...entry, id: '2', orderId: '101', openPrice: 111, ts: now - 180000 },
+    {
+      ...exit,
+      id: '3',
+      orderId: '2320698',
+      openPrice: 111,
+      closePrice: 120,
+      cashFlow: 9,
+      balanceChange: 7,
+      ts: now - 120000,
+    },
+    { ...exit, id: '4', orderId: '2320799' },
+  ];
+  const previous = mergeBitget([], (await simulate(orders)).items).next;
+  assert.ok(previous.every(inferredEntry));
+  previous[0].exitNotes = '保留复盘';
+  for (const regular of [[], [rows[0], rows[1]]]) {
+    let queries = 0;
+    const response = await simulate(orders, (q) => {
+      if (q.type !== 'TRADE') return regular;
+      queries++;
+      return rows;
+    });
+    assert.equal(queries, 1);
+    const merged = mergeBitget(previous, response.items);
+    assert.equal(merged.created, 0);
+    assert.equal(merged.next[0].exitNotes, '保留复盘');
+    assert.ok(merged.next.every(hasTradeProfit));
+    assert.deepEqual(
+      response.items.map((t) => [
+        t.exitOrderId,
+        t.entryOrderIds[0],
+        t.profit,
+        t.entryTime,
+        t.exitTime,
+      ]),
+      [
+        ['2320799', '100', 15, rows[0].ts, rows[3].ts],
+        ['2320698', '101', 6, rows[1].ts, rows[2].ts],
+      ],
+    );
+    assert.equal(stats(merged.next).sum, 21);
+    assert.deepEqual(
+      mergeBitget(merged.next, response.items).next,
+      merged.next,
+    );
+  }
+});
+test('平仓流水可通过唯一成交均价找开仓；相同成交价或仅委托价不强制配对', async () => {
+  const orders = [
+    { ...order(1), avgPrice: '101' },
+    { ...order(2, 'buy', 101), execPrice: '111' },
+    order(3, 'sell', 115),
+    order(4, 'sell', 119),
+  ];
+  const flow = [{ ...exit, orderId: '4' }];
+  const { items } = await simulate(orders, flow);
+  assert.deepEqual(
+    items.map((t) => t.entryOrderIds[0]),
+    ['1', '2'],
+  );
+  assert.ok(items.every((t) => !t.ambiguous));
+  for (const execPrice of ['101', undefined]) {
+    const other = await simulate(
+      orders.map((o, i) => (i === 1 ? { ...o, execPrice } : o)),
+      flow,
+    );
+    assert.ok(other.items.every((t) => t.ambiguous));
+  }
 });
 test('平仓指定仓位优先，预留手数，先开的可以先平也可以最后平', async () => {
   const original = { ...spec };

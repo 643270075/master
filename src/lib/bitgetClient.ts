@@ -345,15 +345,26 @@ export class BitgetClient {
 
   async createOrderTimeLookup(signal: AbortSignal) {
     const credentials = await this.credentialsProvider();
-    const deadline = Date.now() + 25000;
-    let remaining = 64;
+    // 多笔并行仓位可能需要超过一轮。保留已查的区间，前台分批续查，避免重头再来。
+    const deadline = Date.now() + 90000;
+    let requests = 0;
     const check = () => {
-      if (signal.aborted || Date.now() >= deadline)
+      if (
+        signal.aborted ||
+        Date.now() >= deadline ||
+        (typeof document !== 'undefined' &&
+          (document.hidden || navigator.onLine === false))
+      )
         throw Error('已结束本轮时间查询');
     };
-    return orderTimeLookup((path, query) => {
+    return orderTimeLookup(async (path, query) => {
       check();
-      if (remaining-- <= 0) throw Error('已达到本轮时间查询上限');
+      if (requests >= 192) throw Error('已达到本轮时间查询上限');
+      if (requests && requests % 64 === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        check();
+      }
+      requests++;
       return this.request('GET', path, { query, credentials, check, signal });
     });
   }
@@ -490,6 +501,9 @@ export class BitgetClient {
           (v) => v && v !== '0' && v !== id,
         ),
         positionOpenPrice,
+        hasExecutionPrice: [o.avgPrice, o.execPrice].some(
+          (v) => Number.isFinite(+v) && +v > 0,
+        ),
         ambiguous: false,
         side: o.side,
         ...levels(o),
@@ -557,18 +571,25 @@ export class BitgetClient {
       net = this.roundNumber(net + delta, 8);
       if (links.has(order.id)) continue;
       if (order.close) {
-        const matches = byPrice.get(+order.close.openPrice) || [];
+        const matches = (byPrice.get(+order.close.openPrice) || []).filter(
+          (lot) =>
+            lot.side !== order.side &&
+            lot.qty > EPS + (reserved.get(lot.id) || 0),
+        );
         const lot = matches[0];
         if (
           knownCosts &&
           matches.length === 1 &&
-          lot.side !== order.side &&
           lot.qty + EPS >= order.qty + (reserved.get(lot.id) || 0)
         ) {
           links.set(order.id, lot.id);
           reserved.set(lot.id, (reserved.get(lot.id) || 0) + order.qty);
         }
-      } else if (order.open || order.positionOpenPrice) {
+      } else if (
+        order.open ||
+        order.positionOpenPrice ||
+        (increasing && order.hasExecutionPrice)
+      ) {
         if (!byPrice.has(order.price)) byPrice.set(order.price, []);
         byPrice.get(order.price).push(order);
       } else if (increasing) {
@@ -759,11 +780,18 @@ export class BitgetClient {
     const symbolsWithOrders: string[] = [];
     const items: IBitgetCfdSyncTrade[] = [];
     let ledger = new Map<string, LedgerRow[]>();
+    // 同一轮各品种共享交易流水查询。普通流水有返回也可能缺少某几笔成交。
+    let filtered: Promise<Map<string, LedgerRow[]>> | undefined;
+    const tradeLedger = () =>
+      (filtered ??= fetchLedger(read, startTime, endTime, true).catch((e) => {
+        check();
+        warnings.push('交易流水不可用，' + (e as Error).message);
+        return new Map<string, LedgerRow[]>();
+      }));
     try {
       ledger = await fetchLedger(read, startTime, endTime);
-      // 已有委托却读不到流水时再尝试交易类型筛选。普通查询有结果时不额外请求。
       if (!ledger.size && query.knownTimes?.size) {
-        ledger = await fetchLedger(read, startTime, endTime, true);
+        ledger = await tradeLedger();
       }
     } catch (e) {
       check();
@@ -823,21 +851,39 @@ export class BitgetClient {
             () => progress('读取跨日交易'),
           );
           const byId = new Map<string, LedgerRow[]>();
-          const rowsForSymbol = [...(ledger.get(symbol) || [])];
-          if (from < startTime && rowsForSymbol.length) {
+          const seenRows = new Set<string>();
+          const addRows = (rows: LedgerRow[] = []) => {
+            for (const row of rows) {
+              if (seenRows.has(row.id)) continue;
+              seenRows.add(row.id);
+              if (!byId.has(row.orderId)) byId.set(row.orderId, []);
+              byId.get(row.orderId).push(row);
+            }
+          };
+          addRows(ledger.get(symbol));
+          if (
+            filled.length >= 3 &&
+            filled.some((o) => o.side !== filled[0].side) &&
+            filled.some((o) => {
+              const rows = byId.get(o.orderId) || [];
+              const qty = filledQty(o);
+              return (
+                !matchLedger(rows, qty, true) && !matchLedger(rows, qty, false)
+              );
+            })
+          ) {
+            addRows((await tradeLedger()).get(symbol));
+          }
+          if (from < startTime && byId.size) {
             try {
               const previous = await fetchLedger(read, from, startTime - 1);
-              rowsForSymbol.push(...(previous.get(symbol) || []));
+              addRows(previous.get(symbol));
             } catch (e) {
               check();
               warnings.push(
                 symbol + ' 跨日开仓流水不可用，' + (e as Error).message,
               );
             }
-          }
-          for (const row of rowsForSymbol) {
-            if (!byId.has(row.orderId)) byId.set(row.orderId, []);
-            byId.get(row.orderId).push(row);
           }
           const times: TimeMap = new Map();
           for (const order of filled) {
@@ -925,7 +971,7 @@ export class BitgetClient {
     ).length;
     if (partial) warnings.push(partial + ' 笔未能核对全部开仓费用');
     if (allocated) warnings.push(allocated + ' 笔按平仓数量分摊同一笔流水');
-    if (closed.length && !ledger.size && !warnings.length)
+    if (closed.length && !ledger.size && !settled && !warnings.length)
       warnings.push('该时间段未取得可匹配的交易流水');
     if (missingTimeCount) warnings.push(missingTimeCount + ' 笔缺少时间');
     if (closed.length > settled)
