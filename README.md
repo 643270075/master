@@ -100,3 +100,19 @@ npm run apk           # 生成 android/app/build/outputs/apk/debug/app-debug.apk
 - 只建议在 App 中保存 Bitget **模拟盘** API 凭证；不要把真实资金账户的密钥放在手机里
 - 凭证与交易记录以明文保存在 App 本地存储中，手机上其他拥有 root/调试权限的工具可能读取
 - 如怀疑凭证泄露，请立刻到交易所作废该 API Key
+
+## 固定签名、覆盖升级与数据备份（v2.1 起）
+
+- 从 v2.1 起，GitHub Actions 使用仓库 Secrets 中的固定签名密钥构建 **release APK**（`assembleRelease`），以后新版本可以直接覆盖安装旧版本，本机数据保留，无需卸载。
+- 需要在 GitHub 仓库 `Settings -> Secrets and variables -> Actions` 中配置以下 Secrets（切勿提交到代码仓库）：
+  - `ANDROID_KEYSTORE_BASE64`：签名 keystore 的 base64
+  - `ANDROID_KEYSTORE_PASSWORD`：keystore 密码
+  - `ANDROID_KEY_ALIAS`：密钥别名
+  - `ANDROID_KEY_PASSWORD`：密钥密码
+- 每次推送自动递增 `versionCode`，并把 APK 发布到 GitHub Release：
+  - 固定下载地址（始终是最新版）：https://github.com/643270075/master/releases/latest/download/trade-journal.apk
+  - Release 页面：https://github.com/643270075/master/releases
+- App 的「设置 -> 本机数据」新增「导出备份 / 导入备份」：
+  - 导出内容包含交易记录、单笔复盘、每日日记、回放训练、仓位测算偏好和订单时间缓存（不含 API 凭证）。
+  - 换机或清除数据后，导入备份并重新填写 API 凭证即可恢复。
+- 从旧的临时 debug 签名版本切换到固定签名版本需要最后卸载一次；之后升级都不需要卸载。

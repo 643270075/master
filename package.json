@@ -15,7 +15,9 @@
   "dependencies": {
     "@capacitor/android": "7.6.11",
     "@capacitor/core": "7.6.11",
+    "@capacitor/filesystem": "^7.0.0",
     "@capacitor/preferences": "^7.0.4",
+    "@capacitor/share": "^7.0.0",
     "@hookform/resolvers": "^5.2.2",
     "@radix-ui/react-alert-dialog": "^1.1.15",
     "@radix-ui/react-dialog": "^1.1.15",

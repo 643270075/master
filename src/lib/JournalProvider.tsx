@@ -60,7 +60,7 @@ export function JournalProvider({ children }: { children: ReactNode }) {
     if (!all) return;
     const s = stats(rows);
     const snapshot = {
-      totalTrades: s.count,
+      totalTrades: s.closedCount,
       winningTrades: s.wins,
       losingTrades: s.losses,
       winRate: s.count ? (s.wins * 100) / s.count : 0,

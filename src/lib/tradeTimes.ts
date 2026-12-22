@@ -1,5 +1,5 @@
 import { parseISO, format } from 'date-fns';
-import { bitgetOrderId, closed, type Trade } from './journal';
+import { bitgetOrderId, closed, hasTradeProfit, type Trade } from './journal';
 
 // 沿用旧版按品种、委托号保存的估算时间，独立于配对、统计和成交数据。
 export type OrderTimes = Record<string, Record<string, number>>;
@@ -7,6 +7,16 @@ type Side = 'entry' | 'exit';
 
 function moment(t: Trade, side: Side, cache: OrderTimes) {
   const entry = side === 'entry';
+  if (entry && closed(t) && !hasTradeProfit(t))
+    return {
+      time: NaN,
+      origin: '',
+      approximate: false,
+      known: false,
+      day: '',
+      short: '—',
+      full: '—',
+    };
   const raw = entry ? t.entryDate : t.exitDate;
   const source = entry ? t.bitget?.entrySource : t.bitget?.exitSource;
   const date = parseISO(raw || '');
@@ -94,15 +104,4 @@ export function tradeTimes(t: Trade, cache: OrderTimes = {}, now = Date.now()) {
           ? '标“约”的时间来自历史委托区间，可能与实际成交时间有偏差。'
           : '';
   return { entry, exit, elapsed, note };
-}
-
-export function missingOrders(t: Trade, cache: OrderTimes) {
-  if (t.source !== 'bitget') return [];
-  const sides: Side[] = closed(t) ? ['entry', 'exit'] : ['entry'];
-  return sides.flatMap((side) => {
-    const orderId = bitgetOrderId(t, side).split('+')[0];
-    const { day, known } = moment(t, side, cache);
-    if (!orderId || !day || known) return [];
-    return [{ symbol: t.symbol.toUpperCase(), orderId, start: +parseISO(day) }];
-  });
 }

@@ -89,8 +89,10 @@ export default function Layout() {
               <TrendingUp />
             </span>
           ) : null}
-          <h1>{title}</h1>
-          {main && !replay && <Source />}
+          <div className="appTitle">
+            <h1>{title}</h1>
+            {main && !replay && <Source />}
+          </div>
           <div className="tools">
             {(main || path === '/trades/new') && (
               <Link
@@ -144,8 +146,10 @@ export default function Layout() {
                 end
                 className={path === '/replay' ? 'replayTab' : ''}
               >
-                <Icon />
-                {label}
+                <span className="tabIcon" aria-hidden="true">
+                  <Icon />
+                </span>
+                <span>{label}</span>
               </NavLink>
             ))}
           </div>

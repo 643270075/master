@@ -10,21 +10,21 @@
   --elevate-1: rgba(0,0,0, .03);
   --elevate-2: rgba(0,0,0, .08);
 
-  --background: hsl(220 20% 98%);
-  --foreground: hsl(222 47% 11%);
+  --background: #f2f3f9;
+  --foreground: #1c2340;
   --card: hsl(0 0% 100%);
-  --card-foreground: hsl(222 47% 11%);
+  --card-foreground: var(--foreground);
   --popover: hsl(0 0% 100%);
-  --popover-foreground: hsl(222 47% 11%);
-  --primary: hsl(221 83% 53%);
+  --popover-foreground: var(--foreground);
+  --primary: #443bb8;
   --primary-foreground: hsl(0 0% 100%);
-  --secondary: hsl(220 14% 96%);
-  --secondary-foreground: hsl(222 47% 11%);
-  --muted: hsl(220 14% 96%);
-  --muted-foreground: hsl(222 12% 45%);
-  --accent: hsl(220 14% 96%);
-  --accent-foreground: hsl(222 47% 11%);
-  --info: hsl(221 83% 53%);
+  --secondary: #eef0f8;
+  --secondary-foreground: var(--foreground);
+  --muted: #eef0f8;
+  --muted-foreground: #58627a;
+  --accent: #eef0f8;
+  --accent-foreground: var(--foreground);
+  --info: var(--primary);
   --info-foreground: hsl(230 100% 98%);
   --destructive: hsl(0 72% 51%);
   --destructive-foreground: hsl(0 0% 100%);
@@ -32,12 +32,12 @@
   --success-foreground: hsl(0 0% 100%);
   --warning: hsl(38 92% 50%);
   --warning-foreground: hsl(0 0% 100%);
-  --border: hsl(220 13% 91%);
-  --input: hsl(220 13% 91%);
-  --ring: hsl(221 83% 53%);
+  --border: #dfe2ee;
+  --input: var(--border);
+  --ring: var(--primary);
   --chart-1: hsl(142 71% 45%);
   --chart-2: hsl(0 72% 51%);
-  --chart-3: hsl(221 83% 53%);
+  --chart-3: var(--primary);
   --chart-4: hsl(38 92% 50%);
   --chart-5: hsl(220 9% 46%);
   --sidebar: hsl(222 47% 11%);
@@ -50,18 +50,18 @@
   --sidebar-ring: hsl(221 83% 53%);
 
   /* Computed borders using hsl relative color syntax */
-  --primary-border: hsl(from hsl(221 83% 53%) h s calc(l + var(--opaque-button-border-intensity)));
+  --primary-border: #352c9e;
   --secondary-border: hsl(from hsl(220 14% 96%) h s calc(l + var(--opaque-button-border-intensity)));
   --destructive-border: hsl(from hsl(0 72% 51%) h s calc(l + var(--opaque-button-border-intensity)));
   --accent-border: hsl(from hsl(220 14% 96%) h s calc(l + var(--opaque-button-border-intensity)));
   --muted-border: hsl(from hsl(220 14% 96%) h s calc(l + var(--opaque-button-border-intensity)));
-  --font-sans: system-ui, -apple-system, 'PingFang SC', 'Noto Sans CJK SC',
-    'Microsoft YaHei', sans-serif;
+  --font-sans: 'Inter', 'PingFang SC', 'Noto Sans CJK SC', 'Noto Sans SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   --font-serif:
     'Geist', 'Geist Fallback', ui-serif, Georgia, Cambria, 'Times New Roman',
     Times, serif;
   --font-mono: 'JetBrains Mono', 'Source Code Pro', monospace;
-  --radius: 0.125rem;
+  --radius: 0.625rem;
   --shadow-x: 0px;
   --shadow-y: 2px;
   --shadow-blur: 12px;

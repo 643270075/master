@@ -7,7 +7,6 @@ import { useJournal } from '@/lib/JournalProvider';
 import { useTradeSourceView } from '@/lib/tradeSource';
 import { Tabs } from '@/components/JournalUI';
 import { useSync, isSyncing } from '@/lib/SyncProvider';
-import { BitgetStatement } from '@/components/BitgetStatement';
 import { DAY } from '@/lib/bitgetHistory';
 
 export default function SyncPage() {
@@ -175,11 +174,10 @@ export default function SyncPage() {
             )}
             <small>
               {mode === 0
-                ? '增量更新时也会回查近 7 天的估算单。首次会查全部品种，只做少数品种可选「指定品种」。'
+                ? '打开应用自动同步。首次会查全部品种，只做少数品种可选「指定品种」。'
                 : mode === 3
                   ? '多个品种用逗号分隔。'
-                  : '全品种查询较慢，最多回溯 90 天。'}{' '}
-              无匹配流水时按委托估算盈亏，新订单仅补到交易日。
+                  : '全品种查询较慢，最多回溯 90 天。'}
             </small>
           </>
         )}
@@ -204,7 +202,6 @@ export default function SyncPage() {
           </Link>
         )}
       </section>
-      {!tab && <BitgetStatement syncing={busy} />}
     </div>
   );
 }

@@ -4,7 +4,7 @@
   color: #f1f5fb;
   background: #101722;
   border: 1px solid var(--chart-line);
-  border-radius: 2px;
+  border-radius: var(--corner);
   padding: 0 12px 12px;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -21,13 +21,13 @@
   color: #78baff;
 }
 .reviewChart button {
-  min-height: 42px;
+  min-height: 44px;
   display: inline-flex;
   justify-content: center;
   align-items: center;
   gap: 4px;
   padding: 0 4px;
-  border-radius: 2px;
+  border-radius: 6px;
 }
 .reviewChart button:hover:not(:disabled),
 .reviewChart button:active:not(:disabled) {
@@ -48,9 +48,22 @@
 .chartPeriods,
 .chartTools {
   display: grid;
-  grid-template-columns: repeat(5, 1fr) 1.7fr;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(58px, 1.7fr);
   border-block: 1px solid var(--chart-line);
   color: var(--chart-sub);
+}
+.chartPages {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr auto 1.25fr 1fr;
+  align-items: center;
+  font-size: 12px;
+  color: #a9d3ff;
+  border-bottom: 1px solid var(--chart-line);
+}
+.chartPages span {
+  color: var(--chart-sub);
+  text-align: center;
+  padding-inline: 4px;
 }
 .quoteSwitch {
   color: #a9d3ff;
@@ -129,7 +142,7 @@
   padding: 10px 8px;
   background: #172130;
   border: 1px solid var(--chart-line);
-  border-radius: 2px;
+  border-radius: 6px;
 }
 .chartFacts b {
   font-size: clamp(13px, 3.7vw, 16px);

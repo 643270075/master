@@ -5,7 +5,7 @@ import {
   bitgetOrderId,
   type Trade as ITradeRecord,
 } from './journal';
-import type { TimeMap } from './bitgetHistory';
+import type { PositionHistory, TimeMap } from './bitgetHistory';
 import type { IGateTradfiOrderItem } from './gateClient';
 import type {
   IBitgetCfdSyncTrade as IBitgetCfdSyncTradeItem,
@@ -70,6 +70,7 @@ export const buildBitgetSyncPlan = (
   const now = Date.now();
   const previous = records.filter((t) => t.source === 'bitget');
   const knownTimes = new Map<string, TimeMap>();
+  const positions = new Map<string, PositionHistory>();
   const latest = new Map<string, number>();
   const seenExits = new Set<string>();
   let repairFrom = now;
@@ -77,6 +78,26 @@ export const buildBitgetSyncPlan = (
     const symbol = t.symbol.toUpperCase();
     if (!knownTimes.has(symbol)) knownTimes.set(symbol, new Map());
     const exit = bitgetOrderId(t, 'exit');
+    const entry = getBitgetOpenEntryOrderId(t) || bitgetOrderId(t, 'entry');
+    if (entry && !entry.includes('+')) {
+      if (!positions.has(symbol))
+        positions.set(symbol, { byExit: new Map(), openPrices: new Map() });
+      const history = positions.get(symbol);
+      const price =
+        t.status === 'open' ? t.entryPrice : t.bitget?.positionOpenPrice;
+      if (price > 0)
+        history.openPrices.set(entry, { price, direction: t.direction });
+      // 旧估算记录中的 FIFO 对应关系不能作为下一轮的证据。
+      if (
+        exit &&
+        (t.bitget?.statement?.positionId === entry || t.bitget?.positionMatched)
+      )
+        history.byExit.set(exit, {
+          entry,
+          qty: t.quantity,
+          direction: t.direction,
+        });
+    }
     if (exit && t.status === 'closed') {
       const key = symbol + '_' + exit;
       const time = parseTradeTimestamp(t.exitDate);
@@ -135,6 +156,7 @@ export const buildBitgetSyncPlan = (
     params: {
       startTime,
       knownTimes,
+      positions,
       symbols: incremental ? [...knownTimes.keys()].join(',') : options.symbols,
       onlyRequested: options.mode === 'symbols',
     },
@@ -241,6 +263,9 @@ const mapBitgetTradeToRecord = (
   multiplier: trade.contractSize,
   fees: trade.fee,
   bitget: {
+    ambiguous: trade.ambiguous,
+    positionMatched: trade.positionMatched,
+    positionOpenPrice: trade.positionOpenPrice,
     takeProfit: trade.takeProfit,
     stopLoss: trade.stopLoss,
     gross: trade.gross,

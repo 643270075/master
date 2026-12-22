@@ -20,6 +20,9 @@ export interface Trade {
   multiplier?: number;
   fees?: number;
   bitget?: {
+    ambiguous?: boolean;
+    positionOpenPrice?: number;
+    positionMatched?: boolean;
     statement?: { positionId: string; swap: number; orderDate: string };
     takeProfit?: number;
     stopLoss?: number;
@@ -70,7 +73,9 @@ export const estimated = (t: Trade) =>
   t.source === 'bitget' &&
   t.status === 'closed' &&
   !t.bitget?.statement &&
-  (!t.bitget?.settlement?.entryMatched || t.bitget.settlement.allocated);
+  (t.bitget?.ambiguous ||
+    !t.bitget?.settlement?.entryMatched ||
+    t.bitget.settlement.allocated);
 
 // 只有日期时，同日增量写入的先后不代表平仓顺序。编号保留为字符串以避免精度损失。
 export function ordered(list: Trade[]) {
@@ -97,6 +102,9 @@ export function ordered(list: Trade[]) {
 }
 export const closed = (t: Trade) => t.status === 'closed';
 export const pending = (t: Trade) => closed(t) && !t.exitNotes?.trim();
+export const hasTradeProfit = (t: Trade) =>
+  closed(t) &&
+  !(t.source === 'bitget' && t.bitget?.ambiguous && !t.bitget.statement);
 export const systemTag = (s: string) => /^(bitget|gate)(-|$)|^tradfi$/.test(s);
 export const labels = (t: Trade) =>
   t.tags?.filter((x) => t.source === 'manual' || !systemTag(x)) || [];
@@ -148,7 +156,8 @@ export function calculate(
   };
 }
 export function stats(list: Trade[]) {
-  const rows = ordered(list.filter(closed)).reverse();
+  const allClosed = list.filter(closed);
+  const rows = ordered(allClosed.filter(hasTradeProfit)).reverse();
   let sum = 0,
     plus = 0,
     minus = 0,
@@ -186,6 +195,8 @@ export function stats(list: Trade[]) {
     count = rows.length;
   return {
     estimates: rows.filter(estimated).length,
+    closedCount: allClosed.length,
+    omitted: allClosed.length - count,
     sum: Number(sum.toFixed(10)),
     wins,
     losses,
@@ -202,3 +213,6 @@ export function stats(list: Trade[]) {
     reward: avgLoss && avgWin ? (avgWin / avgLoss).toFixed(2) : '—',
   };
 }
+
+export const profitTotal = (s: ReturnType<typeof stats>) =>
+  !s.count && s.omitted ? '—' : (s.estimates ? '≈ ' : '') + money(s.sum);

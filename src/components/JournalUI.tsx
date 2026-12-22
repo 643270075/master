@@ -7,13 +7,14 @@ import {
   ChevronDown,
   NotebookPen,
 } from 'lucide-react';
-import { useSync, useTimeLookup } from '@/lib/SyncProvider';
+import { useSync } from '@/lib/SyncProvider';
 import { tradeTimes } from '@/lib/tradeTimes';
 import { useTradeSourceView, type TradeSourceView } from '@/lib/tradeSource';
 import {
   at,
   bitgetOrderId,
   estimated,
+  hasTradeProfit,
   closed,
   local,
   money,
@@ -92,7 +93,7 @@ export function Metrics({ s }: { s: ReturnType<typeof stats> }) {
       {[
         ['胜率', s.rate],
         ['盈亏比', s.factor],
-        ['已平仓', s.count + ' 笔'],
+        ['已平仓', s.closedCount + ' 笔'],
       ].map(([k, v]) => (
         <div key={k}>
           <small>{k}</small>
@@ -107,13 +108,11 @@ export function TradeRow({
   review = false,
   grouped = false,
   showTimes = false,
-  checking = false,
 }: {
   t: Trade;
   review?: boolean;
   grouped?: boolean;
   showTimes?: boolean;
-  checking?: boolean;
 }) {
   const long = t.direction === 'long';
   const { orderTimes } = useSync();
@@ -131,7 +130,6 @@ export function TradeRow({
   return (
     <Link
       className={showTimes ? 'tradeRow withTimes' : 'tradeRow'}
-      data-time-id={showTimes && t.source === 'bitget' ? t.id : undefined}
       to={
         '/trades/' + encodeURIComponent(t.id) + (review ? '/edit?review=1' : '')
       }
@@ -150,13 +148,19 @@ export function TradeRow({
       <div className="end">
         {closed(t) ? (
           <>
-            <b className={tone(t.profit)}>
-              {estimated(t) ? '≈ ' : ''}
-              {money(t.profit)}
-            </b>
+            {hasTradeProfit(t) ? (
+              <b className={tone(t.profit)}>
+                {estimated(t) ? '≈ ' : ''}
+                {money(t.profit)}
+              </b>
+            ) : (
+              <b className="muted">—</b>
+            )}
             <small>
-              {pending(t) ? '待复盘 · ' : ''}
-              {percent(t.profitPercent)}
+              {pending(t) ? '待复盘' : ''}
+              {hasTradeProfit(t)
+                ? (pending(t) ? ' · ' : '') + percent(t.profitPercent)
+                : ''}
             </small>
           </>
         ) : (
@@ -168,21 +172,11 @@ export function TradeRow({
         <div className="tradeTimes">
           <div>
             <small>入场{overnight && ' ' + local(entry.day, 'MM/dd')}</small>
-            <span>
-              {entry.known ? entry.short : checking ? '补查中…' : '—'}
-            </span>
+            <span>{entry.short}</span>
           </div>
           <div>
             <small>平仓</small>
-            <span>
-              {!done
-                ? '持仓中'
-                : exit.known
-                  ? exit.short
-                  : checking
-                    ? '补查中…'
-                    : '—'}
-            </span>
+            <span>{done ? exit.short : '持仓中'}</span>
           </div>
           <div>
             <small>持仓时长</small>
@@ -195,7 +189,6 @@ export function TradeRow({
 }
 export function TradeTimeDetails({ t }: { t: Trade }) {
   const { orderTimes } = useSync();
-  const checking = useTimeLookup([t]);
   const done = closed(t);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -218,13 +211,6 @@ export function TradeTimeDetails({ t }: { t: Trade }) {
         <small>持仓时长</small>
         <b>{elapsed}</b>
       </div>
-      {checking ? (
-        <small role="status">正在补查 Bitget 委托时间…</small>
-      ) : (
-        (!entry.known || (done && !exit.known)) && (
-          <small>缺少具体时刻，暂时无法计算持仓时长。</small>
-        )
-      )}
       {note && <p className="hint">{note}</p>}
     </div>
   );

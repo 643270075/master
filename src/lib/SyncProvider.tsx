@@ -17,8 +17,9 @@ import {
   mergeGate,
   type SyncOptions,
 } from './syncRecords';
-import type { Trade } from './journal';
 import { useOrderTimes } from './useOrderTimes';
+import type { OrderTimes } from './tradeTimes';
+import type { Trade } from './journal';
 
 const exchanges = ['bitget', 'gate'] as const;
 type Exchange = (typeof exchanges)[number];
@@ -36,7 +37,8 @@ const idle: Status = { phase: 'idle', message: '' };
 const cooldown = 60000;
 export const isSyncing = (status: Status) =>
   status.phase === 'running' || status.phase === 'saving';
-type SyncContext = ReturnType<typeof useOrderTimes> & {
+type SyncContext = {
+  orderTimes: OrderTimes;
   status: Record<Exchange, Status>;
   start: (source: Exchange, options?: SyncOptions) => void;
   cancel: (source: Exchange) => void;
@@ -45,56 +47,9 @@ type SyncContext = ReturnType<typeof useOrderTimes> & {
 const Context = createContext<SyncContext>(null);
 export const useSync = () => useContext(Context);
 
-// 列表按展示顺序补查。切到详情时立即中止原队列，优先查询这一笔。
-export function useTimeLookup(rows: Trade[]) {
-  const { readLatest } = useJournal();
-  const { status, orderTimes, lookup } = useSync();
-  const [checking, setChecking] = useState('');
-  const ready = orderTimes != null;
-  const ids = JSON.stringify(
-    rows.filter((t) => t?.source === 'bitget').map((t) => t.id),
-  );
-  const { phase, time } = status.bitget;
-  useEffect(() => {
-    setChecking('');
-    if (!ready || ids === '[]' || (phase !== 'done' && phase !== 'partial'))
-      return;
-    let controller: AbortController;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = () => {
-      clearTimeout(timer);
-      controller?.abort();
-      setChecking('');
-      if (document.hidden) return;
-      controller = new AbortController();
-      const { signal } = controller;
-      timer = setTimeout(() => {
-        const current = new Map(readLatest().map((t) => [t.id, t]));
-        const trades = (JSON.parse(ids) as string[])
-          .map((id) => current.get(id))
-          .filter(Boolean);
-        // 补查失败仍显示已知日期，不影响同步状态和已保存交易。
-        lookup(trades, signal, setChecking)
-          .catch(() => {})
-          .finally(() => {
-            if (!signal.aborted) setChecking('');
-          });
-      }, 250);
-    };
-    refresh();
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      clearTimeout(timer);
-      controller?.abort();
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [ids, ready, phase, time, lookup, readLatest]);
-  return checking;
-}
-
 export function SyncProvider({ children }: { children: ReactNode }) {
   const { applySync, readLatest } = useJournal();
-  const clock = useOrderTimes();
+  const orderTimes = useOrderTimes();
   const [status, setStatus] = useState({ bitget: idle, gate: idle });
   const tasks = useRef<Partial<Record<Exchange, Task>>>({});
   const lastAttempt = useRef({ bitget: 0, gate: 0 });
@@ -158,20 +113,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
           });
           const d = data.diagnostics;
           partial = d.errors.length > 0;
-          report = [
-            d.message,
-            ...d.warnings.map((w) => w + '。'),
-            partial
-              ? d.errors.length +
-                ' 个品种未更新，已保留本机记录。' +
-                d.errors[0].symbol +
-                ' ' +
-                d.errors[0].message
-              : '',
-          ]
-            .filter(Boolean)
-            .join(' ');
-          if (!data.items.length && partial) throw Error(report);
+          report = partial
+            ? '部分品种暂未更新，已保留本机记录。'
+            : '已检查交易和持仓。';
+          if (!data.items.length && partial)
+            throw Error(automatic ? report : d.errors[0].message);
           merge = (trades) => mergeBitget(trades, data.items);
         } else {
           progress('读取今日成交与持仓');
@@ -267,7 +213,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   }, [run]);
   return (
     <Context.Provider
-      value={{ ...clock, status, start: run, cancel, credentialsChanged }}
+      value={{ orderTimes, status, start: run, cancel, credentialsChanged }}
     >
       {children}
     </Context.Provider>

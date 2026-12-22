@@ -9,6 +9,7 @@ export type ReadPage = <T>(
 ) => Promise<T>;
 export interface LedgerRow {
   id: string;
+  positionId?: string;
   symbol: string;
   orderId: string;
   qty: number;
@@ -19,6 +20,14 @@ export interface LedgerRow {
   balanceChange: number;
   fee: number;
   swap: number;
+}
+
+export interface PositionHistory {
+  byExit: Map<
+    string,
+    { entry: string; qty: number; direction: 'long' | 'short' }
+  >;
+  openPrices: Map<string, { price: number; direction: 'long' | 'short' }>;
 }
 
 export const DAY = 86400000;
@@ -228,54 +237,6 @@ export function directTime(
     return { time: rows[0].ts, source: 'ledger' };
 }
 
-// 仅在查看交易时按需缩小委托所在区间。相近的开平仓共享查询结果。
-// 首轮检查互斥区间，最后再次核实目标秒，避免忽略时间参数的响应产生虚假时刻。
-export function orderTimeLookup(read: ReadPage, now = Date.now()) {
-  const windows = new Map<string, Set<string>>();
-  async function contains(
-    symbol: string,
-    id: string,
-    start: number,
-    end: number,
-  ) {
-    const key = [symbol, start, end].join('/');
-    if (!windows.has(key)) {
-      const rows = await fetchOrders(read, symbol, start, end);
-      windows.set(key, new Set(rows.filter(isFilled).map((o) => o.orderId)));
-    }
-    return windows.get(key).has(id);
-  }
-  return async ({
-    symbol,
-    orderId,
-    start,
-  }: {
-    symbol: string;
-    orderId: string;
-    start: number;
-  }) => {
-    const tomorrow = new Date(start);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const end = Math.min(+tomorrow, now + 1);
-    let lo = start,
-      hi = end;
-    if (lo < now - 90 * DAY + 60000 || hi - lo <= 1000) return;
-    while (hi - lo > 1000) {
-      const mid = lo + Math.ceil((hi - lo) / 2000) * 1000;
-      const newer = await contains(symbol, orderId, mid, hi - 1);
-      if (
-        lo === start &&
-        hi === end &&
-        newer === (await contains(symbol, orderId, lo, mid - 1))
-      )
-        return;
-      if (newer) lo = mid;
-      else hi = mid;
-    }
-    if (await contains(symbol, orderId, lo, hi - 1)) return lo;
-  };
-}
-
 // 主同步只分到本地自然日。
 // 同一天的委托共享查询。新委托优先查今天，已有日期直接复用。
 export async function resolveDays(
@@ -352,6 +313,11 @@ export function matchLedger(rows: LedgerRow[], qty: number, closing: boolean) {
       : 0;
   return {
     ...rows[0],
+    positionId: rows.every(
+      (r) => idOf(r.positionId) === idOf(rows[0].positionId),
+    )
+      ? rows[0].positionId
+      : undefined,
     qty: total,
     ts: Math.max(...rows.map((r) => r.ts)),
     openPrice: avg('openPrice'),

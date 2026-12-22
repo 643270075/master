@@ -50,21 +50,25 @@ export function Curve({ points }: { points: [string, number][] }) {
           <path
             key={n}
             d={'M0 ' + n + 'h320'}
-            stroke="var(--border)"
+            stroke="var(--curve-grid, var(--border))"
             strokeDasharray="3 4"
           />
         ))}
-        <path d={'M0 ' + y(0) + 'h320'} stroke="#a3aebd" />
+        <path d={'M0 ' + y(0) + 'h320'} stroke="var(--curve-axis, #a3aebd)" />
         {['positive', 'negative'].map((k, i) => (
           <g
             key={k}
             clipPath={'url(#' + k + ')'}
-            color={i ? 'var(--destructive)' : 'var(--success)'}
+            color={
+              i
+                ? 'var(--curve-loss, var(--destructive))'
+                : 'var(--curve-gain, var(--success))'
+            }
           >
             <path
               d={path + 'L316 ' + y(0) + 'L4 ' + y(0) + 'Z'}
               fill="currentColor"
-              opacity=".10"
+              opacity="var(--curve-fill-opacity, .10)"
             />
             <path
               d={path}
@@ -78,7 +82,7 @@ export function Curve({ points }: { points: [string, number][] }) {
         {index !== null && (
           <path
             d={'M' + x(focus) + ' 0v96'}
-            stroke="#8794a8"
+            stroke="var(--curve-cursor, #8794a8)"
             strokeDasharray="3 3"
           />
         )}
@@ -86,8 +90,12 @@ export function Curve({ points }: { points: [string, number][] }) {
           cx={x(focus)}
           cy={y(vals[focus])}
           r="3.5"
-          stroke="white"
-          fill={vals[focus] < 0 ? 'var(--destructive)' : 'var(--success)'}
+          stroke="var(--curve-dot-outline, white)"
+          fill={
+            vals[focus] < 0
+              ? 'var(--curve-loss, var(--destructive))'
+              : 'var(--curve-gain, var(--success))'
+          }
         />
       </svg>
       <div className="line">

@@ -1,4 +1,4 @@
-name: Build Android Debug APK
+name: Build Android APK (fixed signing)
 
 on:
   push:
@@ -7,9 +7,14 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_FILE: ${{ github.workspace }}/android/app/release.keystore
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,6 +44,17 @@ jobs:
       - name: Build web assets
         run: npm run build
 
+      - name: Decode signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::Missing repository secret ANDROID_KEYSTORE_BASE64"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+          ls -l "$ANDROID_KEYSTORE_FILE"
+
       - name: Sync Capacitor Android project
         run: |
           if [ ! -d android ]; then
@@ -56,13 +72,20 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Build debug APK
+      - name: Build release APK (fixed signing)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
           for attempt in 1 2 3; do
             echo "Gradle build attempt $attempt"
-            if ./gradlew assembleDebug --no-daemon --stacktrace; then
+            if ./gradlew assembleRelease \
+              -PversionCode=${{ github.run_number }} \
+              -PversionName="2.1.${{ github.run_number }}" \
+              --no-daemon --stacktrace; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
@@ -72,9 +95,41 @@ jobs:
           done
           exit 1
 
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "$ANDROID_KEYSTORE_FILE"
+
+      - name: Prepare APK asset
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk trade-journal.apk
+          ls -lh trade-journal.apk
+
+      - name: Verify APK signature
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs trade-journal.apk
+          else
+            echo "apksigner not found, skip verification"
+          fi
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: trade-journal-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: trade-journal-apk
+          path: trade-journal.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.1.${{ github.run_number }}.${{ github.run_attempt }}
+          name: 交易复盘 v2.1.${{ github.run_number }}.${{ github.run_attempt }}
+          make_latest: true
+          files: trade-journal.apk
+          body: |
+            Android APK（固定签名，可直接覆盖安装升级并保留本机数据）。
+
+            - 固定下载地址（始终指向最新版）：https://github.com/643270075/master/releases/latest/download/trade-journal.apk
+            - 本次构建提交：${{ github.sha }}
+            - 版本名称：2.1.${{ github.run_number }}

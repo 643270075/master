@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useJournal } from '@/lib/JournalProvider';
 import { header, reconcile } from '@/lib/bitgetStatement';
-import { local, money } from '@/lib/journal';
+import { bitgetOrderId, local, money, tone } from '@/lib/journal';
 
 export function BitgetStatement({ syncing }: { syncing: boolean }) {
   const { all, busy, commit } = useJournal();
@@ -19,17 +19,18 @@ export function BitgetStatement({ syncing }: { syncing: boolean }) {
   const updates = preview?.updates;
   const changes = updates ? [...updates.values()] : [];
   const before = new Map(all.map((t) => [t.id, t.profit]));
+  const total = changes.reduce((sum, t) => sum + t.profit, 0);
   const clear = () => {
     setText('');
     input.current.value = '';
   };
   return (
-    <details className="panel">
-      <summary>用已完成订单核对估算盈亏</summary>
+    <details>
+      <summary>导入历史核对表</summary>
       <div className="stack">
         <small>
-          选择本机 CSV 核对表。仅更新仓位 ID
-          与开仓单号一致、品种、方向、手数和平仓日期相符的单笔交易。复盘笔记保留，后续自动同步不会覆盖核对结果。
+          选择本机 CSV 核对表。多笔同时持仓时，在最后一列添加“平仓单号”，按仓位
+          ID 和平仓单号成组核对。复盘笔记按平仓单保留，后续同步保留核对结果。
         </small>
         <label>
           选择核对表
@@ -56,6 +57,8 @@ export function BitgetStatement({ syncing }: { syncing: boolean }) {
           UTF-8 表头按以下顺序排列，时间使用本机时区，扣费填负数。
           <br />
           {header}
+          <br />
+          使用“平仓单号”列时，可留空下单时间。
         </small>
         {error && <p role="alert">{error}</p>}
         {preview && (
@@ -65,22 +68,32 @@ export function BitgetStatement({ syncing }: { syncing: boolean }) {
             </strong>
             {preview.skipped.length > 0 && (
               <small>
-                已核对、分笔或无法唯一匹配的仓位 ID 为{' '}
+                已核对、分笔、缺少平仓单号或无法唯一匹配的仓位 ID 为{' '}
                 {preview.skipped.join('、')}
               </small>
             )}
             {changes.map((t) => (
               <div key={t.id} className="stat">
                 <small>
-                  {t.symbol} · {t.bitget.statement.positionId}
+                  {t.symbol} · 仓位 {t.bitget.statement.positionId}
+                  <br />
+                  平仓号 {bitgetOrderId(t, 'exit')}
                   <br />
                   {local(t.exitDate, 'MM/dd HH:mm:ss')}
                 </small>
                 <b>
-                  {money(before.get(t.id))} → {money(t.profit)}
+                  <small>原 {money(before.get(t.id))}</small>
+                  <br />
+                  <span className={tone(t.profit)}>{money(t.profit)}</span>
                 </b>
               </div>
             ))}
+            {changes.length > 0 && (
+              <div className="stat">
+                <small>核对后合计（{changes.length} 笔）</small>
+                <b className={tone(total)}>{money(total)}</b>
+              </div>
+            )}
             {changes.length > 0 && (
               <button
                 className="primaryBtn"

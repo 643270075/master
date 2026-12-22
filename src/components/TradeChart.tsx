@@ -7,7 +7,7 @@ import { tradeTimes } from '@/lib/tradeTimes';
 import { useSync } from '@/lib/SyncProvider';
 import {
   autoInterval,
-  fits,
+  chartWindow,
   intervals,
   loadCandles,
   minute,
@@ -42,7 +42,9 @@ function CandlePlot({
   t,
   levels,
   digits,
+  paged,
 }: {
+  paged: boolean;
   bars: Candle[];
   step: number;
   entry: number;
@@ -74,6 +76,8 @@ function CandlePlot({
     x(i) + ((ms - bars[i].time) / step - 0.5) * unit;
   const a = first >= 0 ? markX(first, entry) : null;
   const b = last >= 0 ? markX(last, end) : null;
+  const shadeStart = entry < shown[0].time ? left : a;
+  const shadeEnd = end >= shown[shown.length - 1].time + step ? right : b;
   const bar = bars[active];
   const tick = (v: number) =>
     Number(
@@ -198,11 +202,11 @@ function CandlePlot({
             </g>
           );
         })}
-        {a != null && b != null && (
+        {shadeStart != null && shadeEnd != null && (
           <rect
-            x={a}
+            x={shadeStart}
             y="8"
-            width={Math.max(3, b - a)}
+            width={Math.max(3, shadeEnd - shadeStart)}
             height="216"
             fill={blue}
             opacity=".12"
@@ -279,32 +283,42 @@ function CandlePlot({
           </text>
         ))}
       </svg>
-      <div className="chartTools">
-        <button type="button" disabled={first < 0} onClick={() => move(first)}>
-          定位入场
-        </button>
-        {done && (
-          <button type="button" disabled={last < 0} onClick={() => move(last)}>
-            定位平仓
+      {!paged && (
+        <div className="chartTools">
+          <button
+            type="button"
+            disabled={first < 0}
+            onClick={() => move(first)}
+          >
+            定位入场
           </button>
-        )}
-        <button
-          type="button"
-          disabled={
-            first < 0 ||
-            last < first ||
-            (!zoom && first <= 9 && last >= bars.length - 10)
-          }
-          aria-pressed={zoom}
-          onClick={() => {
-            select(null);
-            setZoom(!zoom);
-          }}
-        >
-          {zoom ? <ZoomOut /> : <ZoomIn />}
-          {zoom ? '全景' : '放大'}
-        </button>
-      </div>
+          {done && (
+            <button
+              type="button"
+              disabled={last < 0}
+              onClick={() => move(last)}
+            >
+              定位平仓
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={
+              first < 0 ||
+              last < first ||
+              (!zoom && first <= 9 && last >= bars.length - 10)
+            }
+            aria-pressed={zoom}
+            onClick={() => {
+              select(null);
+              setZoom(!zoom);
+            }}
+          >
+            {zoom ? <ZoomOut /> : <ZoomIn />}
+            {zoom ? '全景' : '放大'}
+          </button>
+        </div>
+      )}
     </>
   );
 }
@@ -318,12 +332,26 @@ export default function TradeChart({ t }: { t: Trade }) {
   const end = done ? exit.time : now;
   const span = end - entry.time;
   const [choice, choose] = useState<Interval>();
-  const interval = choice && fits(choice, span) ? choice : autoInterval(span);
+  const [page, setPage] = useState<number>();
+  const interval = choice ?? autoInterval(span);
   const [quote, setSide] = useState<QuoteSide>();
   const side = quote ?? (t.direction === 'long' ? 'sell' : 'buy');
   const market = t.source === 'bitget';
-  const ready = market && !!interval && end <= now;
-  const key = JSON.stringify([t.symbol, entry.time, end, interval, side, now]);
+  const ready =
+    market && !!interval && Number.isFinite(span) && span >= 0 && end <= now;
+  const { count, index } = ready
+    ? chartWindow(interval, entry.time, end, page ?? (done ? 0 : Infinity))
+    : { count: 1, index: 0 };
+  const paged = count > 1;
+  const key = JSON.stringify([
+    t.symbol,
+    entry.time,
+    end,
+    interval,
+    side,
+    now,
+    index,
+  ]);
   const [result, setResult] = useState<{
     key: string;
     bars: Candle[];
@@ -340,6 +368,7 @@ export default function TradeChart({ t }: { t: Trade }) {
       entry.time,
       end,
       now,
+      index,
     )
       .then((bars) => {
         if (!signal.aborted)
@@ -360,7 +389,7 @@ export default function TradeChart({ t }: { t: Trade }) {
           });
       });
     return () => controller.abort();
-  }, [ready, key, interval, t.symbol, side, entry.time, end, now]);
+  }, [ready, key, interval, t.symbol, side, entry.time, end, now, index]);
   const data = result?.key === key ? result : null;
   const bars = data?.bars || [];
   const { first, last, excursion, before } = reviewStats(
@@ -404,7 +433,10 @@ export default function TradeChart({ t }: { t: Trade }) {
               <button
                 type="button"
                 aria-label="刷新行情"
-                onClick={() => refresh(Date.now())}
+                onClick={() => {
+                  if (!done) setPage(undefined);
+                  refresh(Date.now());
+                }}
               >
                 <RefreshCw />
               </button>
@@ -419,8 +451,12 @@ export default function TradeChart({ t }: { t: Trade }) {
               type="button"
               key={i}
               aria-pressed={interval === i}
-              disabled={!fits(i, span)}
-              onClick={() => choose(i)}
+              onClick={() => {
+                if (i === interval) return;
+                setPage(undefined);
+                choose(i);
+                if (!done) refresh(Date.now());
+              }}
             >
               {i}
             </button>
@@ -435,6 +471,44 @@ export default function TradeChart({ t }: { t: Trade }) {
           </button>
         </div>
       )}
+      {paged && (
+        <div className="chartPages" role="group" aria-label="分段查看持仓行情">
+          <button
+            type="button"
+            disabled={index === 0}
+            onClick={() => setPage(0)}
+          >
+            入场
+          </button>
+          <button
+            type="button"
+            disabled={index === 0}
+            onClick={() => setPage(index - 1)}
+          >
+            上一段
+          </button>
+          <span>
+            {index + 1} / {count}
+          </span>
+          <button
+            type="button"
+            disabled={index === count - 1}
+            onClick={() => setPage(index + 1)}
+          >
+            下一段
+          </button>
+          <button
+            type="button"
+            disabled={done && index === count - 1}
+            onClick={() => {
+              if (!done) refresh(Date.now());
+              setPage(done ? count - 1 : undefined);
+            }}
+          >
+            {done ? '平仓' : '最新'}
+          </button>
+        </div>
+      )}
       {message ? (
         <div className="chartMessage" role="status">
           {message}
@@ -444,6 +518,7 @@ export default function TradeChart({ t }: { t: Trade }) {
           key={key}
           {...{
             digits,
+            paged,
             first,
             last,
             bars,
@@ -532,6 +607,9 @@ export default function TradeChart({ t }: { t: Trade }) {
         )}
       </div>
       <div className="chartNotes">
+        {ready && interval === '5m' && (
+          <p>5 分钟 K 线由 Bitget 1 分钟行情合成。</p>
+        )}
         {t.tags?.some(
           (tag) => tag.startsWith('bitget-entry-') && tag.includes('+'),
         ) && <p>分批开仓按首笔时间、加权入场价标记。</p>}
@@ -540,11 +618,13 @@ export default function TradeChart({ t }: { t: Trade }) {
         )}
         {bars.length > 0 && (
           <p>
-            {first < 0 || last < 0
-              ? '部分时刻缺少 K 线，仅标出有对应行情的位置。'
-              : !excursion
-                ? '持仓区间有行情缺口，未估算浮盈浮亏。'
-                : '阴影为持仓区间。浮盈浮亏按整根 K 线估算，可能包含入场前或平仓后的波动。'}
+            {paged
+              ? '当前只显示部分持仓行情，切换到较大周期可查看全程。'
+              : first < 0 || last < 0
+                ? '部分时刻缺少 K 线，仅标出有对应行情的位置。'
+                : !excursion
+                  ? '持仓区间有行情缺口，未估算浮盈浮亏。'
+                  : '阴影为持仓区间。浮盈浮亏按整根 K 线估算，可能包含入场前或平仓后的波动。'}
           </p>
         )}
         {(tp > 0 || sl > 0) && (

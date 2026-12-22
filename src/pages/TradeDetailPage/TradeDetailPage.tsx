@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useJournal } from '@/lib/JournalProvider';
 import {
   closed,
+  hasTradeProfit,
   bitgetOrderId,
   estimated,
   local,
@@ -29,6 +30,7 @@ export default function TradeDetailPage() {
     manual = t.source === 'manual';
   const ledger = t.bitget?.settlement;
   const statement = t.bitget?.statement;
+  const showProfit = !done || hasTradeProfit(t);
   async function remove() {
     if (
       !window.confirm(
@@ -48,7 +50,7 @@ export default function TradeDetailPage() {
   }
   return (
     <div className="stack editor">
-      <section className="panel stack">
+      <section className="panel stack tradeOverview">
         <div className="line">
           <h2>
             {t.symbol} · {t.direction === 'long' ? '做多' : '做空'}
@@ -58,14 +60,20 @@ export default function TradeDetailPage() {
           </small>
         </div>
         {done ? (
-          <div className={'amount ' + tone(t.profit)}>
-            {estimated(t) ? '≈ ' : ''}
-            {money(t.profit)} <small>{percent(t.profitPercent)}</small>
-          </div>
+          showProfit ? (
+            <div className={'amount ' + tone(t.profit)}>
+              {estimated(t) ? '≈ ' : ''}
+              {money(t.profit)} <small>{percent(t.profitPercent)}</small>
+            </div>
+          ) : (
+            <div className="amount muted" aria-label="暂无盈亏金额">
+              —
+            </div>
+          )
         ) : (
           <strong className="holding">尚未平仓</strong>
         )}
-        {done && t.source === 'bitget' && (
+        {done && showProfit && t.source === 'bitget' && (
           <small>
             {statement
               ? '已按 Bitget 已完成订单核对'
@@ -98,11 +106,11 @@ export default function TradeDetailPage() {
           )}
         </div>
       </section>
-      <TradeChart key={t.id} t={t} />
+      {showProfit && <TradeChart key={t.id} t={t} />}
       <section className="panel">
         <h2>成交明细</h2>
         {[
-          ['入场价格', number(t.entryPrice)],
+          ['入场价格', showProfit ? number(t.entryPrice) : ''],
           ['平仓价格', done ? number(t.exitPrice) : ''],
           ['数量', number(t.quantity)],
           ...(manual
@@ -119,7 +127,7 @@ export default function TradeDetailPage() {
         ))}
         <TradeTimeDetails t={t} />
       </section>
-      {done && t.source === 'bitget' && (
+      {done && showProfit && t.source === 'bitget' && (
         <section className="panel">
           <h2>Bitget 盈亏核对</h2>
           {(['entry', 'exit'] as const).map(
@@ -131,7 +139,7 @@ export default function TradeDetailPage() {
                 </div>
               ),
           )}
-          {statement && (
+          {statement?.orderDate && (
             <div className="stat">
               <small>下单时间</small>
               <b>{local(statement.orderDate, 'yyyy-MM-dd HH:mm:ss')}</b>

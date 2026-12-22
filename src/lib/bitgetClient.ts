@@ -9,13 +9,13 @@ import {
   filledQty,
   completeHistory,
   resolveDays,
-  orderTimeLookup,
   compareIds,
   directTime,
   idOf,
   matchLedger,
   settlement,
   type LedgerRow,
+  type PositionHistory,
   type TimeMap,
   type TimeSource,
   type ReadPage,
@@ -91,6 +91,7 @@ export interface IBitgetCfdPosition {
 }
 
 export interface IBitgetCfdHistoryOrder {
+  positionId?: string;
   symbol: string;
   orderType?: string;
   side: 'buy' | 'sell';
@@ -110,6 +111,9 @@ export interface IBitgetCfdHistoryOrder {
 }
 
 export interface IBitgetCfdSyncTrade {
+  ambiguous?: boolean;
+  positionMatched?: boolean;
+  positionOpenPrice?: number;
   id: string;
   sourceOrderId: string;
   symbol: string;
@@ -141,6 +145,7 @@ export interface ISyncBitgetTradesParams {
   onlyRequested?: boolean;
   signal?: AbortSignal;
   knownTimes?: Map<string, TimeMap>;
+  positions?: Map<string, PositionHistory>;
   onProgress?: (stage: string) => void;
   days?: number;
   startTime?: number;
@@ -386,6 +391,7 @@ export class BitgetClient {
     positions: IBitgetCfdPosition[],
     ledger: Map<string, LedgerRow[]>,
     times: TimeMap,
+    history?: PositionHistory,
   ): IBitgetCfdSyncTrade[] {
     const EPS = 1e-9;
     const contractSize = +spec?.contractSize;
@@ -406,12 +412,19 @@ export class BitgetClient {
     });
     const sides = new Map(orders.map((o) => [o.orderId, o.side]));
     const held = new Map<string, number>();
+    const openPrices = new Map(history?.openPrices);
     for (const pos of current) {
       const id = idOf(pos.positionId);
       if (!id || !(+pos.openPrice > 0)) throw Error('当前持仓缺少编号或开仓价');
       const direct = sides.get(id) === pos.side;
       const key = direct ? symbol + '_' + id + '_open' : symbol + '_pos_' + id;
-      if (direct) held.set(id, +pos.qty);
+      if (direct) {
+        held.set(id, +pos.qty);
+        openPrices.set(id, {
+          price: +pos.openPrice,
+          direction: pos.side === 'buy' ? 'long' : 'short',
+        });
+      }
       trades.push({
         id: key,
         sourceOrderId: key,
@@ -438,11 +451,17 @@ export class BitgetClient {
       const rows = ledger.get(id) || [];
       const open = matchLedger(rows, qty, false),
         close = matchLedger(rows, qty, true);
+      const snapshot = openPrices.get(id);
+      const positionOpenPrice =
+        snapshot?.direction === (o.side === 'buy' ? 'long' : 'short')
+          ? snapshot.price
+          : undefined;
       const price = [
         close?.closePrice,
         open?.openPrice,
         o.avgPrice,
         o.execPrice,
+        positionOpenPrice,
         o.price,
       ]
         .map(Number)
@@ -451,6 +470,11 @@ export class BitgetClient {
         throw Error('缺少有效成交数量、价格或方向');
       return {
         id,
+        positionIds: [idOf(close?.positionId), idOf(o.positionId)].filter(
+          (v) => v && v !== '0' && v !== id,
+        ),
+        positionOpenPrice,
+        ambiguous: false,
         side: o.side,
         ...levels(o),
         qty: qty - (held.get(id) || 0),
@@ -468,42 +492,115 @@ export class BitgetClient {
       return precise ? t : new Date(t).setHours(0, 0, 0, 0);
     };
     sorted.sort((a, b) => key(a.id) - key(b.id) || compareIds(a.id, b.id));
+    // 提前留出已知平仓所需的手数，防止更早的无关联平仓消耗这些仓位。
+    const earlier = new Map<string, (typeof sorted)[number]>();
+    const links = new Map<string, string>();
+    const reserved = new Map<string, number>();
+    for (const order of sorted) {
+      const prior = history?.byExit.get(order.id);
+      const ids = new Set(order.positionIds);
+      if (prior) {
+        if (
+          Math.abs(prior.qty - order.qty) >= EPS ||
+          prior.direction !== (order.side === 'sell' ? 'long' : 'short')
+        )
+          throw Error('平仓方向或手数与已核对的仓位不符');
+        ids.add(prior.entry);
+      }
+      if (ids.size > 1) throw Error('平仓对应的仓位 ID 冲突，已保留本机记录');
+      const [target] = ids;
+      if (target) {
+        const lot = earlier.get(target);
+        const need = (reserved.get(target) || 0) + order.qty;
+        if (
+          !lot ||
+          lot.side === order.side ||
+          lot.close ||
+          links.has(target) ||
+          order.open ||
+          lot.qty + EPS < need
+        )
+          throw Error('平仓与指定仓位不符，请核对同步范围与仓位 ID');
+        links.set(order.id, target);
+        reserved.set(target, need);
+      }
+      earlier.set(order.id, order);
+    }
+    // 后面的平仓流水也能约束前面的配对。只使用可验证的开仓成交价，委托价相同不足以锁定仓位。
+    const byPrice = new Map<number, typeof sorted>();
+    let net = 0;
+    let knownCosts = true;
+    for (const order of sorted) {
+      // 净仓归零后重新收集，避免把之前已平掉的同价仓位分给下一组。
+      if (!net) {
+        byPrice.clear();
+        knownCosts = true;
+      }
+      const delta = order.side === 'buy' ? order.qty : -order.qty;
+      const increasing = !net || net * delta > 0;
+      net = this.roundNumber(net + delta, 8);
+      if (links.has(order.id)) continue;
+      if (order.close) {
+        const matches = byPrice.get(+order.close.openPrice) || [];
+        const lot = matches[0];
+        if (
+          knownCosts &&
+          matches.length === 1 &&
+          lot.side !== order.side &&
+          lot.qty + EPS >= order.qty + (reserved.get(lot.id) || 0)
+        ) {
+          links.set(order.id, lot.id);
+          reserved.set(lot.id, (reserved.get(lot.id) || 0) + order.qty);
+        }
+      } else if (order.open || order.positionOpenPrice) {
+        if (!byPrice.has(order.price)) byPrice.set(order.price, []);
+        byPrice.get(order.price).push(order);
+      } else if (increasing) {
+        knownCosts = false;
+      }
+    }
     const lots: typeof sorted = [];
     for (const order of sorted) {
       let remaining = order.qty;
       const parts: { lot: typeof order; qty: number }[] = [];
+      const target = links.get(order.id);
+      const available = (lot: typeof order) =>
+        target
+          ? lot.id === target
+            ? lot.qty
+            : 0
+          : lot.qty - (reserved.get(lot.id) || 0);
+      let candidates =
+        order.open || order.positionOpenPrice || reserved.has(order.id)
+          ? []
+          : lots.filter((l) => l.side !== order.side && available(l) > EPS);
+      const matched = candidates.filter(
+        (l) =>
+          order.close &&
+          Math.abs(l.price - order.close.openPrice) < EPS &&
+          available(l) + EPS >= remaining,
+      );
       if (
-        order.close &&
-        lots
-          .filter((l) => l.side !== order.side)
-          .reduce((n, l) => n + l.qty, 0) +
-          EPS <
-          remaining
+        candidates.length > 1 &&
+        candidates.reduce((sum, l) => sum + available(l), 0) > remaining + EPS
       ) {
-        throw Error('缺少对应开仓委托，请提前同步起始日期');
+        // FIFO 仅保留为估算。最后剩下的那笔同样受前面不确定配对的影响。
+        for (const lot of candidates) lot.ambiguous = true;
       }
-      while (remaining > EPS && !order.open) {
-        const opposite = (lot: typeof order) =>
-          lot.side !== order.side && lot.qty > EPS;
-        let index = order.close
-          ? lots.findIndex(
-              (l) =>
-                opposite(l) &&
-                Math.abs(l.price - order.close.openPrice) < EPS &&
-                l.qty + EPS >= remaining,
-            )
-          : -1;
-        if (index < 0) index = lots.findIndex(opposite);
-        if (index < 0) break;
-        const lot = lots[index],
-          qty = Math.min(remaining, lot.qty);
+      if (matched.length === 1) candidates = matched;
+      for (const lot of candidates) {
+        if (remaining <= EPS) break;
+        const qty = Math.min(remaining, available(lot));
         parts.push({ lot, qty });
         remaining = this.roundNumber(remaining - qty, 8);
         lot.qty = this.roundNumber(lot.qty - qty, 8);
-        if (lot.qty <= EPS) lots.splice(index, 1);
+        if (target)
+          reserved.set(target, this.roundNumber(reserved.get(target) - qty, 8));
+        if (lot.qty <= EPS) lots.splice(lots.indexOf(lot), 1);
       }
-      if (remaining > EPS && !order.close)
-        lots.push({ ...order, qty: remaining });
+      if (remaining > EPS && (order.close || target))
+        throw Error('缺少对应开仓委托，请提前同步起始日期');
+      if (remaining > EPS) lots.push({ ...order, qty: remaining });
       if (!parts.length) continue;
 
       // 一次平仓只生成一条交易。开仓成本按各批实际平掉的数量加权，保留全部开仓单号。
@@ -533,8 +630,26 @@ export class BitgetClient {
       const profit = settled?.profit ?? this.roundNumber(gross - fee, 2);
       const notional = entryPrice * qty * contractSize * (fx || 1);
       const id = symbol + '_' + order.id + '_0';
+      const single = parts.length === 1 ? parts[0].lot : undefined;
+      const ambiguous = !target && parts.some((p) => p.lot.ambiguous);
+      // 同期其他仓位仍在持仓快照中时，只保留唯一可确定的整笔平仓关系。
+      const isolated =
+        single &&
+        !ambiguous &&
+        !single.qty &&
+        !held.has(single.id) &&
+        Math.abs(earlier.get(single.id).qty - qty) < EPS &&
+        current.some(
+          (p) =>
+            p.side === single.side &&
+            earlier.get(idOf(p.positionId))?.qty === 0 &&
+            compareIds(idOf(p.positionId), order.id) < 0,
+        );
       trades.push({
         id,
+        ambiguous: ambiguous || undefined,
+        positionMatched: !!target || isolated || undefined,
+        positionOpenPrice: single?.positionOpenPrice,
         sourceOrderId: id,
         symbol,
         direction: long ? 'long' : 'short',
@@ -559,21 +674,6 @@ export class BitgetClient {
     }
     if (lots.length) throw Error('开平仓未完全匹配，已停止写入该品种');
     return trades;
-  }
-
-  async createOrderTimeLookup(signal: AbortSignal) {
-    const credentials = await this.credentialsProvider();
-    const deadline = Date.now() + 30000;
-    let remaining = 96;
-    const check = () => {
-      if (signal.aborted || Date.now() >= deadline)
-        throw Error('时间补查已结束');
-    };
-    return orderTimeLookup((path, query) => {
-      check();
-      if (remaining-- <= 0) throw Error('已达本轮时间补查上限');
-      return this.request('GET', path, { query, credentials, check, signal });
-    });
   }
 
   async syncTrades(
@@ -704,7 +804,7 @@ export class BitgetClient {
             positions,
             startTime,
             endTime - MAX_LOOKBACK_MS + 60000,
-            () => progress('补查跨日开仓'),
+            () => progress('读取跨日交易'),
           );
           const byId = new Map<string, LedgerRow[]>();
           const rowsForSymbol = [...(ledger.get(symbol) || [])];
@@ -736,7 +836,7 @@ export class BitgetClient {
             if (time) times.set(id, time);
           }
           if (times.size < filled.length) {
-            progress('按交易日核对');
+            progress('读取交易日期');
             const before = times.size;
             await resolveDays(
               read,
@@ -755,6 +855,7 @@ export class BitgetClient {
             positions,
             byId,
             times,
+            query.positions?.get(symbol),
           );
           const requestedIds = new Set(orders.map((o) => o.orderId));
           if (trades.length) {

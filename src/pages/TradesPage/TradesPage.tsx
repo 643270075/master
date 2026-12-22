@@ -1,18 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { SlidersHorizontal, Search, X } from 'lucide-react';
-import { useTimeLookup } from '@/lib/SyncProvider';
 import { useJournal } from '@/lib/JournalProvider';
 import { useTradeSourceView } from '@/lib/tradeSource';
 import {
   closed,
+  hasTradeProfit,
   bitgetOrderId,
   day,
   calendarDay,
   pending,
   stats,
   group,
-  money,
+  profitTotal,
   tone,
   labels,
   local,
@@ -65,7 +65,7 @@ export default function TradesPage() {
     if ((start && date < start) || (end && (!date || date > end))) return false;
     if (
       get('result') &&
-      (!closed(t) || Math.sign(t.profit) !== Number(get('result')))
+      (!hasTradeProfit(t) || Math.sign(t.profit) !== Number(get('result')))
     )
       return false;
     return (
@@ -74,28 +74,6 @@ export default function TradesPage() {
     );
   });
   const visible = results.slice(0, limit);
-  // 快速滑过时不逐笔补查，停下后只处理屏幕附近的记录。
-  const [inView, setInView] = useState<Set<string>>(null);
-  const listKey = JSON.stringify(visible.map((t) => t.id));
-  useEffect(() => {
-    if (!('IntersectionObserver' in window)) return;
-    const ids = new Set<string>();
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        const id = entry.target.getAttribute('data-time-id');
-        if (entry.isIntersecting) ids.add(id);
-        else ids.delete(id);
-      }
-      setInView(new Set(ids));
-    });
-    document
-      .querySelectorAll('[data-time-id]')
-      .forEach((row) => observer.observe(row));
-    return () => observer.disconnect();
-  }, [listKey]);
-  const checking = useTimeLookup(
-    inView ? visible.filter((t) => inView.has(t.id)) : visible,
-  );
   const types = ['', 'open', 'closed', 'pending'];
   const s = stats(results);
   const active = [
@@ -111,7 +89,7 @@ export default function TradesPage() {
   };
   return (
     <>
-      <section className="panel stack">
+      <section className="tradeFilters stack" aria-label="搜索和筛选交易">
         <div className="line">
           <label className="search grow">
             <Search />
@@ -124,7 +102,7 @@ export default function TradesPage() {
             />
           </label>
           <button
-            className="secondaryBtn"
+            className="secondaryBtn filterBtn"
             aria-expanded={open}
             onClick={() => show(!open)}
           >
@@ -139,7 +117,7 @@ export default function TradesPage() {
           label="状态"
         />
         {open && (
-          <div className="stack">
+          <div className="panel stack" aria-label="筛选条件">
             <div className="pair">
               <label>
                 开始日期
@@ -227,26 +205,21 @@ export default function TradesPage() {
             <X />
           </button>
         )}
-        <div className="line">
+        <div className="line tradeResults">
           <small>
-            共 {results.length} 笔 · 已平仓 {s.count} 笔
+            共 {results.length} 笔 · 已平仓 {s.closedCount} 笔
+            {s.omitted > 0 && (
+              <>
+                <br />
+                盈亏已统计 {s.count} 笔
+              </>
+            )}
           </small>
-          <b className={tone(s.sum)}>
-            {s.estimates ? '≈ ' : ''}
-            {money(s.sum)}
-          </b>
+          <b className={tone(s.sum)}>{profitTotal(s)}</b>
         </div>
-        {s.estimates > 0 && (
-          <small>
-            含 {s.estimates} 笔未完全核对的盈亏。
-            <Link className="text-primary" to="/sync?source=bitget">
-              查看同步与核对
-            </Link>
-          </small>
-        )}
       </section>
       {group(visible, (t) => groupDay(t) || '时间未知').map(([k, items]) => (
-        <section className="panel" key={k}>
+        <section className="panel tradeGroup" key={k}>
           <div className="line groupTitle">
             <h2>{local(k, 'yyyy年M月d日') || k}</h2>
             {k !== '时间未知' && (
@@ -259,13 +232,7 @@ export default function TradesPage() {
             )}
           </div>
           {items.map((t) => (
-            <TradeRow
-              key={t.id}
-              t={t}
-              grouped={!calendar}
-              showTimes
-              checking={checking === t.id}
-            />
+            <TradeRow key={t.id} t={t} grouped={!calendar} showTimes />
           ))}
         </section>
       ))}

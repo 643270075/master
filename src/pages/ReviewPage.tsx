@@ -11,7 +11,7 @@ import {
   calendarDay,
   pending,
   tone,
-  money,
+  profitTotal,
   local,
 } from '@/lib/journal';
 import { Empty, TradeRow, Tabs } from '@/components/JournalUI';
@@ -206,9 +206,16 @@ export default function ReviewPage() {
             </div>
             <div className="stat">
               <small>
-                {merged ? '合计平仓' : '当日平仓'} {s.count} 笔 · 胜率 {s.rate}
+                {merged ? '合计平仓' : '当日平仓'} {s.closedCount} 笔 · 胜率{' '}
+                {s.rate}
+                {s.omitted > 0 && (
+                  <>
+                    <br />
+                    盈亏已统计 {s.count} 笔
+                  </>
+                )}
               </small>
-              <b className={tone(s.sum)}>{money(s.sum)}</b>
+              <b className={tone(s.sum)}>{profitTotal(s)}</b>
             </div>
             {merged && <small>含周末同步单，列表显示实际成交时间。</small>}
             {list.length ? (

@@ -8,8 +8,10 @@ import {
   day,
   labels,
   closed,
+  hasTradeProfit,
   tone,
   money,
+  profitTotal,
   periods,
   periodStart,
   group,
@@ -67,7 +69,7 @@ function Breakdown({ rows }: { rows: Trade[] }) {
               <strong>
                 {mode === 4 && +key ? '周' + '一二三四五六日'[+key - 1] : key}
               </strong>
-              <b className={tone(s.sum)}>{money(s.sum)}</b>
+              <b className={tone(s.sum)}>{profitTotal(s)}</b>
             </div>
             <div className="bar">
               <i
@@ -99,7 +101,7 @@ export default function AnalysisPage() {
     ([key, items]) => ({ key, ...stats(items) }),
   );
   const bins = [0, 0, 0, 0, 0, 0, 0];
-  for (const { profit: p } of list)
+  for (const { profit: p } of list.filter(hasTradeProfit))
     bins[
       p < -500
         ? 0
@@ -133,17 +135,25 @@ export default function AnalysisPage() {
             }
           >
             <div className="line">
-              <small>已实现盈亏 · USD</small>
+              <small>
+                {s.omitted ? '已统计盈亏 · USD' : '已实现盈亏 · USD'}
+                {s.omitted > 0 && (
+                  <>
+                    <br />
+                    {s.count} / {s.closedCount} 笔
+                  </>
+                )}
+              </small>
               <small>
                 {s.wins} 胜 · {s.losses} 负 · {s.count - s.wins - s.losses} 平
               </small>
             </div>
-            <div className={'amount ' + tone(s.sum)}>{money(s.sum)}</div>
+            <div className={'amount ' + tone(s.sum)}>{profitTotal(s)}</div>
             <Metrics s={s} />
             <details>
               <summary>统计口径</summary>
               <p className="hint">
-                按本地平仓时间统计，旧记录缺少出场时间时用入场时间。胜率按全部平仓笔数计算，盈亏比为总盈利除以总亏损绝对值。仅盈利时显示
+                按本地平仓时间统计。胜率按有可用盈亏金额的平仓笔数计算，盈亏比为总盈利除以总亏损绝对值。仅盈利时显示
                 ∞。持平会中断连胜或连亏。最大回撤按周期内累计已实现盈亏的峰值与随后低点计算。
               </p>
             </details>
@@ -161,7 +171,7 @@ export default function AnalysisPage() {
                   <b>{m.key}</b>
                   <b>{m.rate}</b>
                   <b>{m.factor}</b>
-                  <b className={tone(m.sum)}>{money(m.sum)}</b>
+                  <b className={tone(m.sum)}>{profitTotal(m)}</b>
                 </div>
               ))}
             </div>
@@ -182,7 +192,9 @@ export default function AnalysisPage() {
                 <div className="bar">
                   <i
                     className={tone(i - 3)}
-                    style={{ width: (100 * bins[i]) / Math.max(...bins) + '%' }}
+                    style={{
+                      width: (100 * bins[i]) / Math.max(...bins, 1) + '%',
+                    }}
                   />
                 </div>
                 <b>{bins[i]} 笔</b>
@@ -196,21 +208,23 @@ export default function AnalysisPage() {
               ['平均盈利', money(s.avgWin)],
               ['平均亏损', money(-s.avgLoss)],
               ['平均盈利 / 平均亏损', s.reward],
-              ['单笔期望', money(s.sum / s.count)],
+              ['单笔期望', s.count ? money(s.sum / s.count) : '—'],
               ['最长连胜 / 连亏', s.maxW + ' / ' + s.maxL],
             ].map(([k, v]) => (
               <div className="stat" key={k}>
                 <small>{k}</small>
-                <b>{v}</b>
+                <b>{s.count ? v : '—'}</b>
               </div>
             ))}
           </section>
-          <section className="panel">
-            <h2>最佳单笔</h2>
-            <TradeRow t={s.best} />
-            <h2>最差单笔</h2>
-            <TradeRow t={s.worst} />
-          </section>
+          {s.best && s.worst && (
+            <section className="panel">
+              <h2>最佳单笔</h2>
+              <TradeRow t={s.best} />
+              <h2>最差单笔</h2>
+              <TradeRow t={s.worst} />
+            </section>
+          )}
         </>
       )}
     </>

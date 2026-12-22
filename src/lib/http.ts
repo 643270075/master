@@ -5,7 +5,10 @@ const ledgerPlugin = registerPlugin<{
 }>('BitgetLedger');
 function parseLedger(text: string) {
   return JSON.parse(
-    text.replace(/("(?:id|orderId|cursor)"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"'),
+    text.replace(
+      /("(?:id|orderId|positionId|cursor)"\s*:\s*)(\d+)(?=\s*[,}])/g,
+      '$1"$2"',
+    ),
   );
 }
 

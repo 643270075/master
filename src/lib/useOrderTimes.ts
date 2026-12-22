@@ -1,17 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { BitgetClient } from './bitgetClient';
-import { getStoredValue, setStoredValue } from './storage';
-import { missingOrders, type OrderTimes } from './tradeTimes';
-import type { Trade } from './journal';
+import { useEffect, useState } from 'react';
+import { getStoredValue } from './storage';
+import type { OrderTimes } from './tradeTimes';
 
-const key = 'mobile_bitget_order_times_v1';
-
+// 保留旧版本已经保存的时刻。浏览交易不会再发起逐笔补查。
 export function useOrderTimes() {
-  const cache = useRef<OrderTimes>({});
-  const [orderTimes, setTimes] = useState<OrderTimes>(null);
+  const [orderTimes, setTimes] = useState<OrderTimes>({});
   useEffect(() => {
     let active = true;
-    getStoredValue(key)
+    getStoredValue('mobile_bitget_order_times_v1')
       .then((value) => {
         const parsed = JSON.parse(value || '{}');
         if (
@@ -20,45 +16,12 @@ export function useOrderTimes() {
           typeof parsed === 'object' &&
           !Array.isArray(parsed)
         )
-          cache.current = parsed;
+          setTimes(parsed);
       })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setTimes(cache.current);
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
-
-  const lookup = useCallback(
-    async (
-      trades: Trade[],
-      signal: AbortSignal,
-      progress: (id: string) => void,
-    ) => {
-      let find: Awaited<ReturnType<BitgetClient['createOrderTimeLookup']>>;
-      for (const t of trades) {
-        const missing = missingOrders(t, cache.current);
-        if (!missing.length) continue;
-        if (signal.aborted || document.hidden || !navigator.onLine) return;
-        progress(t.id);
-        find ??= await new BitgetClient().createOrderTimeLookup(signal);
-        for (const order of missing) {
-          const time = await find(order);
-          if (signal.aborted) return;
-          if (!time) continue;
-          const { symbol, orderId } = order;
-          cache.current = {
-            ...cache.current,
-            [symbol]: { ...cache.current[symbol], [orderId]: time },
-          };
-          setTimes(cache.current);
-          await setStoredValue(key, JSON.stringify(cache.current));
-        }
-      }
-    },
-    [],
-  );
-  return { orderTimes, lookup };
+  return orderTimes;
 }

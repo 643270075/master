@@ -1,13 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { EyeIcon, EyeOffIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { testBitgetCredentials } from '@/api';
 import { Tabs } from '@/components/JournalUI';
 import { Link } from 'react-router-dom';
-import { useSync } from '@/lib/SyncProvider';
+import { isSyncing, useSync } from '@/lib/SyncProvider';
+import { BitgetStatement } from '@/components/BitgetStatement';
 import { useJournal } from '@/lib/JournalProvider';
 import { sources } from '@/lib/journal';
 import { Input } from '@/components/ui/input';
+import {
+  applyBackup,
+  countBackupStats,
+  exportBackupFile,
+  parseBackupJson,
+} from '@/lib/backup';
 
 import {
   DEFAULT_BITGET_BASE_URL,
@@ -227,6 +234,65 @@ const SettingsPage: React.FC = () => {
   const { all, busy, commit } = useJournal();
   const [target, choose] = useState('manual');
   const count = all.filter((t) => t.source === target).length;
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  async function handleExportBackup() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { stats } = await exportBackupFile();
+      const parts = [
+        `${stats.records} 笔交易`,
+        stats.diaryDays > 0 ? `${stats.diaryDays} 天每日日记` : '',
+        stats.replayDays > 0 ? `${stats.replayDays} 天回放训练` : '',
+      ].filter(Boolean);
+      toast.success(`备份已生成（${parts.join('、')}）`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/cancel/i.test(message)) {
+        toast.error(`导出失败：${message}`);
+      }
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleImportFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || importing) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const backup = parseBackupJson(text);
+      const stats = countBackupStats(backup);
+      const days = [
+        stats.diaryDays > 0 ? `${stats.diaryDays} 天每日日记` : '',
+        stats.replayDays > 0 ? `${stats.replayDays} 天回放训练` : '',
+      ].filter(Boolean);
+      const exportedText = stats.exportedAt
+        ? new Date(stats.exportedAt).toLocaleString('zh-CN')
+        : '未知';
+      if (
+        !window.confirm(
+          `将用备份覆盖本机当前数据：${stats.records} 笔交易${days.length ? `、${days.join('、')}` : ''}。\n` +
+            `备份时间：${exportedText}\nAPI 凭证不会被覆盖。是否继续导入？`,
+        )
+      ) {
+        return;
+      }
+      await applyBackup(backup);
+      toast.success('备份已导入，正在重新加载应用');
+      window.setTimeout(() => window.location.reload(), 800);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      toast.error(`导入失败：${message}`);
+    } finally {
+      setImporting(false);
+    }
+  }
   async function remove() {
     if (
       !count ||
@@ -362,6 +428,35 @@ const SettingsPage: React.FC = () => {
         <p className="hint">
           交易、日记与回放训练分别保存在本机。卸载、清除应用数据可能永久丢失记录。与电脑版各自独立。
         </p>
+        <div className="backupActions">
+          <button
+            type="button"
+            className="secondaryBtn"
+            disabled={exporting}
+            onClick={() => void handleExportBackup()}
+          >
+            {exporting ? '生成备份中…' : '导出备份'}
+          </button>
+          <button
+            type="button"
+            className="secondaryBtn"
+            disabled={importing}
+            onClick={() => importInputRef.current?.click()}
+          >
+            {importing ? '导入中…' : '导入备份'}
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={(event) => void handleImportFile(event)}
+          />
+        </div>
+        <p className="hint">
+          备份包含交易记录、单笔复盘、每日日记、回放训练、仓位测算偏好和订单时间缓存；不包含
+          API 凭证（换机或重装后需重新填写凭证）。固定签名版本之后可直接覆盖安装升级，数据自动保留。
+        </p>
         <details>
           <summary>按来源清除交易记录</summary>
           <div className="stack">
@@ -387,6 +482,7 @@ const SettingsPage: React.FC = () => {
             </button>
           </div>
         </details>
+        <BitgetStatement syncing={isSyncing(status.bitget)} />
       </section>
     </div>
   );

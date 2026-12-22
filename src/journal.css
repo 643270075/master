@@ -1,25 +1,32 @@
 :root {
   --insetTop: env(safe-area-inset-top, 0px);
   --insetBottom: env(safe-area-inset-bottom, 0px);
-  --pad: clamp(12px, 4vw, 24px);
-  --gap: 14px;
+  --pad: clamp(16px, 4.5vw, 24px);
+  --gap: 16px;
+  --corner: 10px;
   --ink: var(--foreground);
   --sub: var(--muted-foreground);
   --hair: 1px solid var(--border);
-  --pale: #eff5ff;
-  --raised: 0 1px 2px rgb(15 23 42 / 0.045);
+  --pale: #eae7ff;
+  --pressed: #ded8fc;
+  --raised: 0 1px 2px rgb(28 35 64 / 0.045);
+  --cyan-ink: #0b657a;
+  --cyan-surface: #ddf3f8;
+  --amber-ink: #7a4b0a;
+  --amber-surface: #fff0d5;
+  --gain-ink: #11633f;
+  --loss-ink: #aa2832;
   color-scheme: light;
   font: 400 16px/1.55 var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-synthesis: none;
+  font-synthesis: weight;
   color: var(--ink);
   background: var(--background);
-  -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
 }
 html {
-  scroll-padding-block: 78px 118px;
+  scroll-padding-block: calc(92px + var(--insetTop)) calc(96px + var(--insetBottom));
   overscroll-behavior-y: none;
 }
 body {
@@ -47,10 +54,15 @@ body {
   transition:
     background-color 0.15s,
     color 0.15s,
-    opacity 0.15s;
+    opacity 0.15s,
+    box-shadow 0.15s,
+    transform 0.15s;
 }
-.journal :is(button, a, summary):active {
-  opacity: 0.72;
+.journal :is(button:not(:disabled), a, summary):active {
+  box-shadow: inset 0 0 0 100vmax rgb(25 38 45 / 0.07);
+}
+.journal :is(.iconBtn, .primaryBtn, .secondaryBtn, .textBtn):active:not(:disabled) {
+  transform: translateY(1px);
 }
 .journal :disabled {
   opacity: 0.42;
@@ -61,24 +73,24 @@ body {
   outline-offset: 2px;
 }
 .journal h1 {
-  font-size: 20px;
-  letter-spacing: 0.02em;
-  font-weight: 500;
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 680;
   white-space: nowrap;
 }
 .journal h2 {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 17px;
-  font-weight: 500;
-  line-height: 1.5;
+  font-size: 18px;
+  font-weight: 640;
+  line-height: 1.4;
 }
 .journal h2 svg {
   color: var(--primary);
 }
 .journal :is(b, strong) {
-  font-weight: 500;
+  font-weight: 600;
 }
 .mono-number {
   font-family: var(--font-mono);
@@ -96,11 +108,11 @@ body {
   line-height: 1.55;
 }
 .journal .gain {
-  color: #09813f;
+  color: var(--gain-ink);
 }
 .journal .loss,
 .journal .delete {
-  color: #c62828;
+  color: var(--loss-ink);
 }
 .journal main,
 .barInner,
@@ -115,7 +127,7 @@ body {
   padding-block: var(--gap) calc(36px + var(--insetBottom));
 }
 .journal.hasTabs main {
-  padding-bottom: calc(104px + var(--insetBottom));
+  padding-bottom: calc(94px + var(--insetBottom));
 }
 .appbar {
   position: sticky;
@@ -144,22 +156,28 @@ body {
   align-items: center;
 }
 .barInner {
-  min-height: 62px;
-  gap: 9px;
+  min-height: 64px;
+  gap: 10px;
+}
+.appTitle {
+  padding-block: 10px;
+}
+.appTitle:has(.source) {
+  padding-bottom: 0;
 }
 .mark {
   display: grid;
   place-items: center;
   flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 2px;
-  color: white;
-  background: var(--primary);
+  width: 36px;
+  height: 36px;
+  border-radius: var(--corner);
+  color: var(--primary);
+  background: var(--pale);
 }
 .tools {
   margin-left: auto;
-  margin-right: -10px;
+  margin-right: -7px;
 }
 .journal .iconBtn,
 .monthNav button {
@@ -168,6 +186,7 @@ body {
   justify-content: center;
   display: flex;
   align-items: center;
+  border-radius: var(--corner);
 }
 .journal .iconBtn svg {
   width: 21px;
@@ -180,12 +199,16 @@ body {
   position: relative;
   color: var(--sub);
   font-size: 14px;
-  gap: 2px;
+  gap: 4px;
   white-space: nowrap;
+  width: fit-content;
   min-height: 44px;
+  margin: -4px 0 0 -6px;
+  padding-inline: 6px;
+  border-radius: 6px;
 }
 .source .lucide {
-  width: 15px;
+  width: 14px;
 }
 .source select {
   position: absolute;
@@ -217,6 +240,9 @@ body {
 .source:focus-within {
   outline: 2px solid var(--primary);
 }
+.source:active {
+  background: var(--pale);
+}
 .dock,
 .actions {
   position: fixed;
@@ -225,50 +251,51 @@ body {
   z-index: 12;
   border-top: var(--hair);
   padding-bottom: var(--insetBottom);
-  box-shadow: 0 -4px 14px rgb(15 23 42 / 0.025);
 }
 .dock > div {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  padding-inline: max(
-    4px,
-    env(safe-area-inset-left),
-    env(safe-area-inset-right)
-  );
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 5px max(8px, env(safe-area-inset-right)) 6px
+    max(8px, env(safe-area-inset-left));
+  gap: 2px;
 }
 .dock a {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   line-height: 1.2;
-  font-size: 13px;
-  font-weight: 400;
-  min-height: 68px;
+  font-size: 12px;
+  font-weight: 450;
+  min-height: 58px;
+  border-radius: var(--corner);
   color: var(--sub);
 }
 .dock .lucide {
-  height: 23px;
-  width: 23px;
+  height: 21px;
+  width: 21px;
 }
-.dock a.active,
-.dock a.replayTab {
+.tabIcon {
+  display: grid;
+  place-items: center;
+  width: min(100%, 46px);
+  height: 30px;
+  border-radius: 16px;
+  transition: background-color 0.15s;
+}
+.dock a.active {
   color: var(--primary);
-  font-weight: 500;
+  font-weight: 650;
+}
+.dock a.active .tabIcon {
+  background: var(--pale);
 }
 .dock a.active .lucide {
-  stroke-width: 2.4;
+  stroke-width: 2.15;
 }
-.dock .replayTab .lucide {
-  width: 46px;
-  height: 40px;
-  padding: 7px;
-  margin-top: -15px;
-  color: white;
-  background: var(--primary);
-  border-radius: 8px;
-  box-shadow: 0 3px 7px #2563eb30;
+.dock .replayTab:not(.active) .tabIcon {
+  color: var(--cyan-ink);
 }
 .journal main,
 .stack,
@@ -318,13 +345,9 @@ body {
 .shortcuts a {
   background: var(--card);
   border: var(--hair);
-  border-radius: 2px;
+  border-radius: var(--corner);
   padding: var(--pad);
   box-shadow: var(--raised);
-}
-.panel > .line:first-child:has(.textBtn),
-.panel > .line:first-child:has(.monthNav) {
-  margin-top: -8px;
 }
 .primaryBtn,
 .secondaryBtn,
@@ -332,9 +355,9 @@ body {
   justify-content: center;
   gap: 7px;
   font-size: 15px;
-  font-weight: 500;
-  min-height: 46px;
-  border-radius: 2px;
+  font-weight: 600;
+  min-height: 48px;
+  border-radius: var(--corner);
   line-height: 1.35;
   text-align: center;
   padding: 9px 14px;
@@ -349,7 +372,7 @@ body {
 }
 .textBtn {
   color: var(--primary);
-  padding: 4px 1px;
+  padding: 4px 7px;
   font-size: 13px;
   min-height: 44px;
   gap: 4px;
@@ -381,61 +404,116 @@ body {
   max-width: 380px;
 }
 .shortcuts a {
-  padding: 10px 12px;
-  gap: 7px;
-  min-height: 52px;
-  font-weight: 500;
+  --shortcut-color: var(--ink);
+  --shortcut-bg: var(--accent);
+  padding: 9px 10px;
+  gap: 8px;
+  min-height: 60px;
+  font-weight: 550;
   font-size: 14px;
 }
-.shortcuts svg:first-child {
-  color: var(--primary);
+.shortcuts .positionsShortcut {
+  --shortcut-bg: var(--cyan-surface);
+  --shortcut-color: var(--cyan-ink);
+  background: #f2fbfd;
+  border-color: #cbe7ef;
+}
+.shortcuts .reviewShortcut {
+  --shortcut-bg: var(--amber-surface);
+  --shortcut-color: var(--amber-ink);
+  background: #fffbf3;
+  border-color: #eeddbd;
+}
+.shortcutIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  background: var(--shortcut-bg);
+  color: var(--shortcut-color);
+}
+.shortcutIcon .lucide {
+  width: 17px;
 }
 .shortcuts b {
   margin-left: auto;
+  color: var(--shortcut-color);
   font-size: 17px;
 }
-.shortcuts svg:last-child {
+.shortcuts a > svg {
   width: 15px;
   color: var(--sub);
 }
-.summary {
-  border-top: 2px solid #9ca3af;
+.panel.summary {
+  --sub: #bfc6da;
+  --hair: 1px solid #3a4363;
+  --gain-ink: #80eac0;
+  --loss-ink: #ff9cad;
+  --curve-gain: var(--gain-ink);
+  --curve-loss: var(--loss-ink);
+  --curve-grid: #394264;
+  --curve-axis: #707b9a;
+  --curve-cursor: #c0b7f8;
+  --curve-dot-outline: #171e35;
+  --curve-fill-opacity: .12;
+  color: #f7f8ff;
+  background: #171e35;
+  border-color: #233054;
 }
-.summary.positive {
-  border-top-color: var(--success);
+.summaryHeader {
+  margin-top: -4px;
 }
-.summary.negative {
-  border-top-color: var(--destructive);
+.summaryHeader h2 .lucide {
+  color: #bcaeff;
 }
-.summary > .line > small:first-child {
+.summary .monthNav {
+  background: #2a3354;
+  color: #eeebff;
+}
+.summary :focus-visible {
+  outline-color: #c9bbff;
+}
+.summaryTotal {
+  margin-top: 12px;
+}
+.summaryTotal small {
   font-size: 14px;
-  font-weight: 500;
 }
 .amount {
-  font-size: clamp(26px, 8.5vw, 36px);
-  line-height: 1.35;
-  letter-spacing: 0;
-  font-weight: 500;
+  font-family: var(--font-sans);
+  font-size: clamp(30px, 9.65vw, 44px);
+  line-height: 1.18;
+  font-weight: 660;
   transition: color 0.3s;
 }
 .summary .amount {
-  margin: 4px 0;
+  margin-block: 3px 6px;
 }
 .monthNav {
   font-size: 13px;
-  margin-right: -12px;
+  flex: none;
+  border-radius: var(--corner);
+  background: var(--accent);
+  white-space: nowrap;
 }
 .monthNav button:nth-child(2) {
-  min-width: 0;
+  min-width: 76px;
+  font-weight: 600;
+}
+.monthNav .lucide {
+  width: 16px;
+  height: 16px;
 }
 .curve {
-  margin-top: 12px;
+  margin-top: 18px;
   touch-action: pan-y;
   user-select: none;
 }
 .curve svg {
   width: 100%;
-  height: 99px;
+  height: clamp(84px, 24vw, 116px);
   pointer-events: none;
 }
 .curve small {
@@ -443,7 +521,7 @@ body {
 }
 .metrics {
   border-top: var(--hair);
-  padding-top: 14px;
+  padding-top: 12px;
   margin-top: 16px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -454,98 +532,91 @@ body {
 }
 .metrics b {
   display: block;
-  font-size: 19px;
+  font-size: 20px;
   margin-top: 4px;
 }
 .metrics small {
-  font-size: 14px;
+  font-size: 13px;
+}
+.summary .metrics {
+  border: 0;
+  border-radius: 8px;
+  padding-block: 9px;
+  background: #252f4c;
 }
 .panel.heat {
-  --night: #151c2a;
-  --grid: #354052;
-  background: var(--night);
-  color: #f7f9ff;
-  border-color: var(--night);
-  padding: 18px var(--pad) 4px;
-}
-.heat h2 {
-  font-size: 19px;
-  letter-spacing: 0.02em;
+  padding-bottom: 6px;
 }
 .heat .monthNav {
-  margin-right: 0;
-  font-size: 14px;
-  border: 1px solid #475368;
-  border-radius: 4px;
+  background: var(--pale);
+  color: var(--primary);
 }
-.heat .monthNav button {
-  min-height: 42px;
-}
-.heat .monthNav button:hover {
-  background: #273347;
+.heat > .line:first-child h2 {
+  color: #292665;
 }
 .calendarSummary {
-  margin-block: 10px 14px;
-  color: #bfcbdd;
+  margin-block: 10px 8px;
+  color: var(--sub);
   font-size: 13px;
   flex-wrap: wrap;
 }
 .calendar {
-  margin-inline: calc(3px - var(--pad));
   text-align: center;
 }
 .weekdays {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 1px;
-  border-top: 1px solid var(--grid);
-  background: var(--grid);
+  gap: 3px;
+}
+.weekdays + .weekdays {
+  margin-top: 3px;
 }
 .calendar > .weekdayLabels {
-  font-size: 14px;
-  padding-block: 9px;
-  background: var(--night);
+  color: #493d8b;
+  background: #f1effc;
+  border-radius: 5px;
+  font-size: 12px;
+  padding-block: 7px;
 }
 .cell {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  min-height: clamp(88px, 24vw, 110px);
-  padding: 8px 0 9px;
-  background: #222c3d;
+  min-height: clamp(70px, 20vw, 92px);
+  padding: 5px 0 6px;
+  background: #f1f2f8;
   border-top: 3px solid transparent;
+  border-radius: 5px;
   line-height: 1.3;
 }
 .cell time,
 .cell.outside {
-  font-size: 17px;
-  line-height: 26px;
-  color: #f1f5fb;
+  font-size: 16px;
+  line-height: 23px;
+  color: var(--ink);
 }
 .cell.future time,
 .cell.outside {
-  color: #98a7be;
+  color: #65747d;
 }
 .cell.outside {
-  background: #101623;
+  background: transparent;
+}
+.cell[aria-current] {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 .cell[aria-current] time {
-  padding-inline: 6px;
-  border-radius: 4px;
-  background: #e8eef8;
-  color: var(--night);
-  font-weight: 600;
+  font-weight: 700;
 }
 .cell.gain {
-  background: #083d32;
-  border-top-color: #21c48c;
-  color: #58efb2;
+  background: #d7eee2;
+  border-top-color: #4a9b72;
 }
 .cell.loss {
-  background: #50222d;
-  border-top-color: #ff6576;
-  color: #ff98a2;
+  background: #f7dce0;
+  border-top-color: #cc6272;
 }
 .cell.flat {
   border-top-color: #a4b4ca;
@@ -554,28 +625,20 @@ body {
   display: grid;
   gap: 3px;
   font-weight: 600;
-  font-size: clamp(12px, 3.55vw, 17px);
+  font-size: clamp(11px, 3.4vw, 16px);
   white-space: nowrap;
 }
 .dayResult .longAmount {
-  font-size: clamp(11px, 3.12vw, 16px);
+  font-size: clamp(10px, 2.85vw, 14px);
 }
 .dayResult small {
-  color: #d3dce9;
-  font-size: 12px;
+  color: var(--sub);
+  font-size: 11px;
   font-weight: 400;
   line-height: 1.35;
 }
-.heat .foot small {
-  color: #bfcbdd;
-}
-.heat .textBtn {
-  color: #d6e5ff;
-  font-weight: 400;
-  font-size: 14px;
-}
 .heat .foot {
-  margin-top: 4px;
+  margin-top: 6px;
 }
 .direction.up,
 .directionTabs button:first-child[aria-pressed='true'] {
@@ -612,29 +675,54 @@ body {
 .end {
   text-align: right;
 }
+.tradeFilters {
+  gap: 10px;
+}
+.tradeFilters .filterBtn {
+  flex: none;
+}
+.filterBtn[aria-expanded='true'] {
+  background: var(--pale);
+  color: var(--primary);
+}
+.tradeResults {
+  min-height: 34px;
+  padding-inline: 3px;
+}
+.tradeResults b {
+  text-align: right;
+  font-size: 19px;
+}
+.tradeGroup {
+  padding-block: 6px;
+}
 .tradeRow {
   min-height: 74px;
   padding: 12px 0;
-  gap: 10px;
+  gap: 9px;
   border-bottom: var(--hair);
 }
 .tradeRow.withTimes {
   flex-wrap: wrap;
+  padding-block: 14px;
 }
 .tradeTimes {
   flex: 0 0 100%;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   font-size: 13px;
-  font-variant-numeric: tabular-nums;
+  gap: 4px;
+  padding: 8px;
+  background: #f1f3fa;
+  border-radius: 7px;
 }
 .tradeTimes small {
   display: block;
   font-size: 12px;
 }
 .tradeTimes span {
-  font-family: var(--font-mono);
-  font-size: clamp(12px, 3.6vw, 14px);
+  font-size: clamp(12px, 3.65vw, 15px);
+  font-weight: 540;
 }
 .tradeTimes > div:nth-child(2) {
   text-align: center;
@@ -663,6 +751,9 @@ body {
 .tradeRow .end {
   max-width: 52%;
 }
+.tradeRow .end b {
+  letter-spacing: -0.015em;
+}
 .tradeRow .end small {
   display: block;
   margin-top: 3px;
@@ -674,12 +765,12 @@ body {
   flex-direction: column;
   gap: 1px;
   justify-content: center;
-  width: 34px;
-  min-height: 43px;
+  width: 38px;
+  min-height: 44px;
   line-height: 1.15;
   font-size: 12px;
   font-weight: 500;
-  border-radius: 16px;
+  border-radius: var(--corner);
 }
 .direction svg {
   width: 16px;
@@ -696,6 +787,14 @@ body {
 }
 .groupTitle {
   border-bottom: var(--hair);
+  min-height: 52px;
+}
+.groupTitle h2 {
+  font-size: 16px;
+  font-weight: 640;
+}
+.tradeOverview h2 {
+  font-size: 21px;
 }
 .stat {
   border-bottom: var(--hair);
@@ -720,7 +819,7 @@ body {
 .journal main label {
   display: block;
   font-size: 15px;
-  font-weight: 400;
+  font-weight: 500;
   line-height: 1.55;
 }
 .journal main :is(input, textarea, select) {
@@ -731,7 +830,7 @@ body {
   line-height: 1.4;
   margin-top: 6px;
   border: var(--hair);
-  border-radius: 2px;
+  border-radius: var(--corner);
   background: var(--card);
   color: var(--ink);
   font-size: 16px;
@@ -778,20 +877,20 @@ body {
   color: var(--sub);
 }
 .journal main .search input {
-  padding-left: 38px;
+  padding-left: 39px;
   margin: 0;
 }
 .segments {
   display: flex;
   padding: 3px;
   background: var(--accent);
-  border-radius: 4px;
+  border-radius: var(--corner);
   gap: 3px;
 }
 .segments button {
   flex: 1;
-  min-height: 42px;
-  border-radius: 2px;
+  min-height: 44px;
+  border-radius: 7px;
   font-size: 14px;
   font-weight: 500;
   color: var(--sub);
@@ -799,8 +898,8 @@ body {
 .segments [aria-pressed='true'] {
   color: var(--primary);
   background: var(--card);
-  font-weight: 500;
-  box-shadow: 0 1px 3px #102e5620;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgb(25 38 45 / 0.12);
 }
 .chips {
   display: flex;
@@ -810,15 +909,15 @@ body {
 .chips button {
   background: var(--accent);
   padding: 6px 12px;
-  min-height: 40px;
+  min-height: 44px;
   border-radius: 24px;
   font-size: 13px;
   border: 1px solid transparent;
 }
 .chips [aria-pressed='true'] {
   background: var(--pale);
-  color: #144fce;
-  border-color: #aac5fa;
+  color: var(--primary);
+  border-color: #c8bef5;
 }
 .journal main .dayPicker input {
   flex: 1;
@@ -834,6 +933,7 @@ body {
   line-height: 1.5;
   font-weight: 550;
   padding: 12px 0;
+  border-radius: 5px;
 }
 .journal details[open] summary {
   color: var(--primary);
@@ -898,56 +998,48 @@ body {
 }
 @media (hover: hover) {
   .primaryBtn:hover {
-    background: #1c53cf;
+    background: var(--primary-border);
   }
   .secondaryBtn:hover,
   .tradeRow:hover,
   .iconBtn:hover,
-  .shortcuts a:hover,
-  .monthNav button:hover {
+  .dock a:hover {
     background: var(--accent);
+  }
+  .shortcuts a:hover {
+    background: var(--shortcut-bg);
+  }
+  .monthNav button:hover:not(:disabled) {
+    background: var(--pressed);
+  }
+  .summary .monthNav button:is(:hover, :active):not(:disabled) {
+    background: #454d78;
   }
   .textBtn:hover {
     text-decoration: underline;
   }
-  .cell:hover {
-    outline: 1px solid #dde9ff;
+  a.cell:hover:not([aria-current]) {
+    outline: 1px solid var(--primary);
     outline-offset: -1px;
   }
 }
 @media (max-width: 380px) {
   :root {
     --pad: 12px;
-    --gap: 12px;
+    --gap: 14px;
   }
   .barInner {
     gap: 6px;
   }
   .barInner h1 {
-    font-size: 18px;
+    font-size: 20px;
   }
   .mark {
-    width: 24px;
-    height: 24px;
-  }
-  .source {
-    font-size: 12px;
+    width: 32px;
+    height: 32px;
   }
   .tools {
     margin-right: -6px;
-  }
-  .journal .tools .iconBtn {
-    min-width: 40px;
-  }
-  .monthNav button {
-    min-width: 38px;
-  }
-  .summary > .line > small:first-child {
-    font-size: 12px;
-  }
-  .monthNav {
-    font-size: 12px;
-    margin-right: -8px;
   }
   .journal main input[type='date'] {
     padding-inline: 3px;
@@ -957,7 +1049,7 @@ body {
     gap: 7px;
   }
   .tradeRow b {
-    font-size: 14px;
+    font-size: 15px;
   }
   .tradeRow .end small {
     font-size: 11px;
@@ -988,10 +1080,7 @@ body {
     gap: 4px;
   }
   .journal h1 {
-    font-size: 17px;
-  }
-  .journal .tools .iconBtn {
-    min-width: 38px;
+    font-size: 19px;
   }
   .shortcuts a {
     padding: 7px;
@@ -1000,8 +1089,8 @@ body {
   .segments button {
     font-size: 13px;
   }
-  .monthNav button {
-    min-width: 32px;
+  :is(.heat, .summary) h2 > .lucide {
+    display: none;
   }
   .dayPicker {
     gap: 2px;
@@ -1045,11 +1134,7 @@ body {
   .dock a {
     min-height: 54px;
   }
-  .dock .replayTab .lucide {
-    margin-top: -6px;
-    height: 32px;
-  }
-  .journal main:focus-within + .dock {
+  .journal main:has(:is(input:not([type='date'], [type='file'], [type='checkbox'], [type='radio']), textarea):focus) + .dock {
     display: none;
   }
   .actions {
@@ -1061,10 +1146,24 @@ body {
     padding-bottom: 0;
   }
 }
+@media (max-height: 520px) and (min-width: 480px) {
+  .appTitle:has(.source) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-block: 0;
+  }
+  .source {
+    margin: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .journal * {
     transition: none !important;
     animation: none !important;
+  }
+  .journal :is(.iconBtn, .primaryBtn, .secondaryBtn, .textBtn):active {
+    transform: none;
   }
 }
 
@@ -1079,4 +1178,13 @@ body {
 .journal main .dailyNote textarea {
   line-height: 1.45;
   padding: 8px 11px;
+}
+
+.backupActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.backupActions .secondaryBtn {
+  flex: 1 1 130px;
 }
