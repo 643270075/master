@@ -28,7 +28,7 @@ const fmt = (v: number, digits = 2) =>
     maximumFractionDigits: digits,
   });
 const signed = (v: number, digits: number) =>
-  (v > 0 ? '+' : '') + fmt(v, digits);
+  (v > 0 ? '+' : '') + fmt(v || 0, digits);
 const periods = Object.keys(intervals) as Interval[];
 type Level = { label: string; value: number; color: string };
 
@@ -562,9 +562,9 @@ export default function TradeChart({ t }: { t: Trade }) {
         </div>
         {excursion && (
           <div>
-            <span>最大浮盈 / 浮亏 · 点</span>
+            <span>最大浮盈 / 浮亏 · 点（按 K 线估算）</span>
             <b>
-              ≈ {fmt(excursion.mfe, digits)} / {fmt(excursion.mae, digits)}
+              {signed(excursion.mfe, digits)} / {signed(-excursion.mae, digits)}
             </b>
           </div>
         )}

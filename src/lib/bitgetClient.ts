@@ -9,6 +9,7 @@ import {
   filledQty,
   completeHistory,
   resolveDays,
+  orderTimeLookup,
   compareIds,
   directTime,
   idOf,
@@ -340,6 +341,21 @@ export class BitgetClient {
         },
       },
     );
+  }
+
+  async createOrderTimeLookup(signal: AbortSignal) {
+    const credentials = await this.credentialsProvider();
+    const deadline = Date.now() + 25000;
+    let remaining = 64;
+    const check = () => {
+      if (signal.aborted || Date.now() >= deadline)
+        throw Error('已结束本轮时间查询');
+    };
+    return orderTimeLookup((path, query) => {
+      check();
+      if (remaining-- <= 0) throw Error('已达到本轮时间查询上限');
+      return this.request('GET', path, { query, credentials, check, signal });
+    });
   }
 
   async getFundDetail(credentials?: IBitgetCredentials) {

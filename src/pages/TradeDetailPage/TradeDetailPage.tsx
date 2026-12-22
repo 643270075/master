@@ -6,7 +6,6 @@ import {
   closed,
   hasTradeProfit,
   bitgetOrderId,
-  estimated,
   local,
   money,
   tone,
@@ -62,7 +61,6 @@ export default function TradeDetailPage() {
         {done ? (
           showProfit ? (
             <div className={'amount ' + tone(t.profit)}>
-              {estimated(t) ? '≈ ' : ''}
               {money(t.profit)} <small>{percent(t.profitPercent)}</small>
             </div>
           ) : (

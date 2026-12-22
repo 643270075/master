@@ -37,6 +37,46 @@ const parseTradeTimestamp = (value: string) => {
 
 const BITGET_DAY_MS = 24 * 60 * 60 * 1000;
 
+function withBetterBitgetTimes(
+  record: ITradeRecord,
+  candidate: ITradeRecord | undefined,
+) {
+  if (!candidate || record.symbol !== candidate.symbol) return record;
+  const score = (t: ITradeRecord, side: 'entry' | 'exit') => {
+    const raw = t[side + 'Date'];
+    if (!parseTradeTimestamp(raw)) return 0;
+    const src = t.bitget?.[side + 'Source'];
+    if (raw.length === 10 || src === 'day') return 1;
+    return src === 'statement'
+      ? 5
+      : src === 'execution'
+        ? 4
+        : src === 'ledger'
+          ? 3
+          : 2;
+  };
+  let next = record;
+  for (const side of ['entry', 'exit'] as const) {
+    const orderKey = (t: ITradeRecord) =>
+      bitgetOrderId(t, side) ||
+      (side === 'entry' ? getBitgetOpenEntryOrderId(t) : null);
+    const id = orderKey(record);
+    if (!id || id !== orderKey(candidate)) continue;
+    if (score(candidate, side) <= score(record, side)) continue;
+    next = {
+      ...next,
+      [side + 'Date']: candidate[side + 'Date'],
+      bitget: {
+        ...next.bitget,
+        [side + 'Source']:
+          candidate.bitget?.[side + 'Source'] ??
+          (candidate[side + 'Date'].length === 10 ? 'day' : 'approximate'),
+      },
+    };
+  }
+  return next;
+}
+
 const getBitgetOpenEntryOrderId = (record: ITradeRecord): string | null => {
   if (record.status !== 'open') return null;
   const entryTag = record.tags?.find((tag) => tag.startsWith('bitget-entry-'));
@@ -436,19 +476,23 @@ export function mergeBitget(
     if (existing?.bitget?.statement) {
       // 只为已核对的同一开仓单补充缺少的止盈止损，核对表里的成交与金额不变。
       const meta = existing.bitget;
+      let next = withBetterBitgetTimes(existing, item);
       if (
         bitgetOrderId(item, 'entry') === meta.statement.positionId &&
         ((!meta.takeProfit && raw.takeProfit) ||
           (!meta.stopLoss && raw.stopLoss))
       ) {
-        retained.set(existing.id, {
-          ...existing,
+        next = {
+          ...next,
           bitget: {
-            ...meta,
+            ...next.bitget,
             takeProfit: meta.takeProfit ?? raw.takeProfit,
             stopLoss: meta.stopLoss ?? raw.stopLoss,
           },
-        });
+        };
+      }
+      if (next !== existing) {
+        retained.set(existing.id, next);
         updated++;
       }
       protectedCount++;
@@ -460,6 +504,11 @@ export function mergeBitget(
         (existing.bitget.settlement.entryMatched &&
           !item.bitget.settlement.entryMatched))
     ) {
+      const next = withBetterBitgetTimes(existing, item);
+      if (next !== existing) {
+        retained.set(existing.id, next);
+        updated++;
+      }
       protectedCount++;
       continue;
     }
@@ -480,21 +529,22 @@ export function mergeBitget(
     const combine = (
       field: 'strategy' | 'setupNotes' | 'exitNotes' | 'emotions',
     ) => [...new Set(notes.map((t) => t[field]).filter(Boolean))].join('\n');
-    const next = {
-      ...carry,
-      ...item,
-      id: carry?.id || item.id,
-      entryDate: item.entryDate || notes[0]?.entryDate || '',
-      exitDate: item.exitDate || existing?.exitDate || '',
-      strategy: combine('strategy'),
-      setupNotes: combine('setupNotes'),
-      exitNotes: combine('exitNotes'),
-      emotions: combine('emotions'),
-      tags: mergeBitgetTags(
-        notes.flatMap((t) => t.tags || []),
-        item.tags,
-      ),
-    };
+    const next = withBetterBitgetTimes(
+      {
+        ...carry,
+        ...item,
+        id: carry?.id || item.id,
+        strategy: combine('strategy'),
+        setupNotes: combine('setupNotes'),
+        exitNotes: combine('exitNotes'),
+        emotions: combine('emotions'),
+        tags: mergeBitgetTags(
+          notes.flatMap((t) => t.tags || []),
+          item.tags,
+        ),
+      },
+      carry,
+    );
     for (const old of [...extras, ...finishedOpens]) {
       if (old.id !== next.id && retained.delete(old.id)) updated++;
     }

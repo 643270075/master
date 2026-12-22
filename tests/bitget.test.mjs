@@ -16,7 +16,7 @@ registerHooks({
   },
 });
 const { BitgetClient } = await import('../src/lib/bitgetClient.ts');
-const { fetchOrders, fetchLedger, resolveDays, DAY } =
+const { fetchOrders, fetchLedger, resolveDays, orderTimeLookup, DAY } =
   await import('../src/lib/bitgetHistory.ts');
 const symbol = 'NAS100';
 const order = (id, side = 'buy', price = 100, qty = 1) => ({
@@ -177,6 +177,48 @@ test('不同本地交易日按自然日分开，跨月不把时间猜为分钟',
   );
   for (const t of points)
     assert.equal(times.get(String(t)).time, new Date(t).setHours(0, 0, 0, 0));
+});
+test('只有日期的委托按时间区间定位至一秒左右，相同查询复用结果', async () => {
+  const day = +new Date(2026, 11, 22);
+  const now = day + 20 * 3600000;
+  const stamp = day + 15 * 3600000 + 601234;
+  let requests = 0;
+  const lookup = orderTimeLookup(async (_, q) => {
+    requests++;
+    return {
+      list: stamp >= q.startTime && stamp <= q.endTime ? [opened, closed] : [],
+    };
+  }, now);
+  const first = await lookup(symbol, opened.orderId, day);
+  assert.ok(Math.abs(first - stamp) <= 1000);
+  const count = requests;
+  assert.equal(await lookup(symbol, closed.orderId, day), first);
+  assert.equal(requests, count);
+  assert.equal(await lookup(symbol, 'not-found', day), undefined);
+  assert.equal(
+    await orderTimeLookup(async () => [opened], now)(
+      symbol,
+      opened.orderId,
+      day,
+    ),
+    undefined,
+  );
+});
+test('未核对的金额仍只显示正负号，缺少可统计金额时显示空值', async () => {
+  const { profitTotal, stats } = await import('../src/lib/journal.ts');
+  const trade = {
+    source: 'bitget',
+    status: 'closed',
+    entryDate: '2026-12-22',
+    exitDate: '2026-12-22',
+  };
+  assert.equal(profitTotal(stats([{ ...trade, profit: 5 }])), '+$5.00');
+  assert.equal(profitTotal(stats([{ ...trade, profit: -5 }])), '−$5.00');
+  assert.equal(profitTotal(stats([{ ...trade, profit: 0 }])), '$0.00');
+  assert.equal(
+    profitTotal(stats([{ ...trade, profit: 5, bitget: { ambiguous: true } }])),
+    '—',
+  );
 });
 test('部分平仓分摊手续费，剩余持仓使用持仓均价', async () => {
   const { items } = await simulate(
@@ -358,6 +400,29 @@ test('原有持仓变成平仓时沿用本机 ID，且不会误删未返回的 G
 
 const { ordered, stats, estimated } = await import('../src/lib/journal.ts');
 const { header, reconcile } = await import('../src/lib/bitgetStatement.ts');
+
+test('按相同订单号更新时刻，缺少流水时保留之前的净盈亏', async () => {
+  const settled = (await simulate([opened, closed], [entry, exit])).items[0];
+  const local = mergeBitget([], [settled]).next;
+  const incoming = {
+    ...settled,
+    entryTime: entry.ts + 1000,
+    entrySource: 'execution',
+    exitSource: 'day',
+    exitTime: new Date(exit.ts).setHours(0, 0, 0, 0),
+    profit: 30,
+    settlement: undefined,
+  };
+  const { next, protectedCount } = mergeBitget(local, [incoming]);
+  assert.equal(protectedCount, 1);
+  assert.equal(next[0].entryDate, new Date(incoming.entryTime).toISOString());
+  assert.equal(next[0].exitDate, local[0].exitDate);
+  assert.equal(next[0].profit, local[0].profit);
+  const mismatch = mergeBitget(local, [
+    { ...incoming, entryOrderIds: ['999'] },
+  ]);
+  assert.equal(mismatch.next[0].entryDate, local[0].entryDate);
+});
 
 test('同日按精确平仓时间倒序，仅有日期按长平仓单号倒序，不受增量写入先后影响', () => {
   const row = (id, date = '2026-12-21') => ({

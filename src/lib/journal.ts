@@ -215,4 +215,4 @@ export function stats(list: Trade[]) {
 }
 
 export const profitTotal = (s: ReturnType<typeof stats>) =>
-  !s.count && s.omitted ? '—' : (s.estimates ? '≈ ' : '') + money(s.sum);
+  !s.count && s.omitted ? '—' : money(s.sum);

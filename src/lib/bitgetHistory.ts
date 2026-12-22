@@ -224,6 +224,46 @@ export type TimeSource =
 export type OrderTime = { time: number; source: TimeSource };
 export type TimeMap = Map<string, OrderTime>;
 const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+
+// 委托不一定携带成交时刻。只有区间查询能明确定位到同一单号时才保存估算。
+export function orderTimeLookup(read: ReadPage, now = Date.now()) {
+  const windows = new Map<string, Set<string>>();
+  async function contains(
+    symbol: string,
+    id: string,
+    from: number,
+    to: number,
+  ) {
+    const key = [symbol, from, to].join('/');
+    let found = windows.get(key);
+    if (!found) {
+      const rows = await fetchOrders(read, symbol, from, to);
+      found = new Set(rows.filter(isFilled).map((r) => r.orderId));
+      windows.set(key, found);
+    }
+    return found.has(id);
+  }
+  return async (symbol: string, id: string, day: number) => {
+    const tomorrow = new Date(day);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    let from = day;
+    let to = Math.min(+tomorrow - 1, now);
+    if (from < now - 90 * DAY + 60000 || to < from) return;
+    let first = true;
+    while (to - from >= 1000) {
+      const mid = from + Math.floor((to - from + 1) / 2);
+      const newer = await contains(symbol, id, mid, to);
+      if (first && newer === (await contains(symbol, id, from, mid - 1)))
+        return;
+      first = false;
+      if (newer) from = mid;
+      else to = mid - 1;
+    }
+    if (await contains(symbol, id, from, to))
+      return Math.floor((from + (to - from) / 2) / 1000) * 1000;
+  };
+}
+
 export function directTime(
   order: Order,
   rows: LedgerRow[],

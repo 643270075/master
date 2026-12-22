@@ -49,9 +49,10 @@ export const useSync = () => useContext(Context);
 
 export function SyncProvider({ children }: { children: ReactNode }) {
   const { applySync, readLatest } = useJournal();
-  const orderTimes = useOrderTimes();
+  const { orderTimes, lookup } = useOrderTimes();
   const [status, setStatus] = useState({ bitget: idle, gate: idle });
   const tasks = useRef<Partial<Record<Exchange, Task>>>({});
+  const timeLookup = useRef<AbortController>(undefined);
   const lastAttempt = useRef({ bitget: 0, gate: 0 });
   const update = useCallback((source: Exchange, state: Status) => {
     setStatus((old) => ({ ...old, [source]: state }));
@@ -78,6 +79,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       automatic = false,
     ) => {
       if (tasks.current[source]) return;
+      if (source === 'bitget') timeLookup.current?.abort();
       const task: Task = { controller: new AbortController(), saving: false };
       tasks.current[source] = task;
       const signal = task.controller.signal;
@@ -102,11 +104,13 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         lastAttempt.current[source] = Date.now();
         const initial = readLatest();
         let merge: (trades: Trade[]) => ReturnType<typeof mergeBitget>;
+        let client: BitgetClient;
         let report = '',
           partial = false;
         if (bitget) {
           const { params } = buildBitgetSyncPlan(initial, options);
-          const data = await new BitgetClient(async () => bitget).syncTrades({
+          client = new BitgetClient(async () => bitget);
+          const data = await client.syncTrades({
             ...params,
             signal,
             onProgress: progress,
@@ -153,12 +157,22 @@ export function SyncProvider({ children }: { children: ReactNode }) {
           update(source, { phase: 'saving', message: '保存交易与复盘' });
           return next;
         });
-        if (current())
+        if (current()) {
           update(source, {
             phase: partial ? 'partial' : 'done',
             message: report,
             time: Date.now(),
           });
+          if (client) {
+            const job = new AbortController();
+            timeLookup.current = job;
+            void lookup(client, readLatest(), job.signal)
+              .catch(() => {})
+              .finally(() => {
+                if (timeLookup.current === job) timeLookup.current = undefined;
+              });
+          }
+        }
       } catch (error) {
         if (current())
           update(source, {
@@ -172,7 +186,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         if (current()) delete tasks.current[source];
       }
     },
-    [readLatest, applySync, update],
+    [readLatest, applySync, lookup, update],
   );
 
   const credentialsChanged = useCallback(
@@ -208,6 +222,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('journal-resume', refresh);
       window.removeEventListener('online', reconnect);
       for (const source of exchanges) tasks.current[source]?.controller.abort();
+      timeLookup.current?.abort();
       tasks.current = {};
     };
   }, [run]);

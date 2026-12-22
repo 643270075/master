@@ -1,9 +1,45 @@
 import { parseISO, format } from 'date-fns';
-import { bitgetOrderId, closed, hasTradeProfit, type Trade } from './journal';
+import {
+  bitgetOrderId,
+  closed,
+  hasTradeProfit,
+  ordered,
+  type Trade,
+} from './journal';
 
 // 沿用旧版按品种、委托号保存的估算时间，独立于配对、统计和成交数据。
 export type OrderTimes = Record<string, Record<string, number>>;
 type Side = 'entry' | 'exit';
+
+export function orderTimeTargets(
+  trades: Trade[],
+  cache: OrderTimes,
+  now = Date.now(),
+) {
+  const found = new Map<
+    string,
+    { key: string; symbol: string; id: string; date: number }
+  >();
+  for (const t of ordered(trades)) {
+    if (t.source !== 'bitget') continue;
+    const symbol = t.symbol.toUpperCase();
+    for (const side of ['exit', 'entry'] as const) {
+      if (
+        (side === 'exit' && !closed(t)) ||
+        (side === 'entry' && closed(t) && !hasTradeProfit(t))
+      )
+        continue;
+      const m = moment(t, side, cache);
+      if (!m.day || m.known) continue;
+      const id = bitgetOrderId(t, side).split('+')[0];
+      const date = +parseISO(m.day);
+      if (!id || date < now - 90 * 86400000 + 60000 || date > now) continue;
+      const key = [symbol, id, m.day].join('/');
+      if (!found.has(key)) found.set(key, { key, symbol, id, date });
+    }
+  }
+  return [...found.values()];
+}
 
 function moment(t: Trade, side: Side, cache: OrderTimes) {
   const entry = side === 'entry';

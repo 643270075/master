@@ -13,7 +13,6 @@ import { useTradeSourceView, type TradeSourceView } from '@/lib/tradeSource';
 import {
   at,
   bitgetOrderId,
-  estimated,
   hasTradeProfit,
   closed,
   local,
@@ -149,10 +148,7 @@ export function TradeRow({
         {closed(t) ? (
           <>
             {hasTradeProfit(t) ? (
-              <b className={tone(t.profit)}>
-                {estimated(t) ? '≈ ' : ''}
-                {money(t.profit)}
-              </b>
+              <b className={tone(t.profit)}>{money(t.profit)}</b>
             ) : (
               <b className="muted">—</b>
             )}
