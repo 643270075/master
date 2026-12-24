@@ -6,6 +6,7 @@ import {
   type Trade as ITradeRecord,
 } from './journal';
 import type { PositionHistory, TimeMap } from './bitgetHistory';
+import { syncTradeKey } from './tradeExclusions';
 import type { IGateTradfiOrderItem } from './gateClient';
 import type {
   IBitgetCfdSyncTrade as IBitgetCfdSyncTradeItem,
@@ -304,6 +305,7 @@ const mapBitgetTradeToRecord = (
   fees: trade.fee,
   bitget: {
     ambiguous: trade.ambiguous,
+    netVerified: trade.netVerified,
     positionMatched: trade.positionMatched,
     positionOpenPrice: trade.positionOpenPrice,
     takeProfit: trade.takeProfit,
@@ -353,6 +355,7 @@ export type SyncOptions = Parameters<typeof buildBitgetSyncPlan>[1];
 export function mergeGate(
   trades: ITradeRecord[],
   orders: IGateTradfiOrderItem[],
+  excluded?: ReadonlySet<string>,
 ) {
   const previous = new Map(
     trades.filter((t) => t.source === 'gate').map((t) => [t.sourceOrderId, t]),
@@ -364,6 +367,7 @@ export function mergeGate(
     if (!raw.id || raw.id === 'undefined' || !raw.contract)
       throw Error('Gate 订单缺少编号或品种，已暂停写入');
     const item = mapGateOrderToTradeRecord(raw);
+    if (excluded?.has(syncTradeKey(item))) continue;
     const existing = previous.get(raw.id);
     if (existing) {
       if (existing.status === 'closed' && item.status === 'open') continue;
@@ -392,7 +396,12 @@ export function mergeGate(
 export function mergeBitget(
   trades: ITradeRecord[],
   items: IBitgetCfdSyncTradeItem[],
+  excluded?: ReadonlySet<string>,
 ) {
+  if (excluded?.size)
+    items = items.filter(
+      (raw) => !excluded.has(syncTradeKey(mapBitgetTradeToRecord(raw))),
+    );
   const previous = trades.filter((r) => r.source === 'bitget');
   const byId = new Map(previous.map((t) => [t.sourceOrderId, t]));
   const entryKey = (symbol: string, id: string) =>
@@ -502,6 +511,7 @@ export function mergeBitget(
       existing?.bitget?.settlement &&
       (!item.bitget.settlement ||
         (existing.bitget.settlement.entryMatched &&
+          (!existing.bitget.ambiguous || existing.bitget.netVerified) &&
           !item.bitget.settlement.entryMatched))
     ) {
       const next = withBetterBitgetTimes(existing, item);

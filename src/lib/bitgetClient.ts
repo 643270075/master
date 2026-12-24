@@ -14,6 +14,7 @@ import {
   directTime,
   idOf,
   matchLedger,
+  openingCosts,
   settlement,
   type LedgerRow,
   type PositionHistory,
@@ -113,6 +114,7 @@ export interface IBitgetCfdHistoryOrder {
 
 export interface IBitgetCfdSyncTrade {
   ambiguous?: boolean;
+  netVerified?: boolean;
   positionMatched?: boolean;
   positionOpenPrice?: number;
   id: string;
@@ -597,7 +599,11 @@ export class BitgetClient {
       }
     }
     const lots: typeof sorted = [];
+    // 只用开仓流水证明每手费用相同。保留这一段所有候选开仓，
+    // 包括被前一次不确定平仓消费的开仓，避免把 FIFO 结果当成证据。
+    const costs = new Map<string, ReturnType<typeof openingCosts> | null>();
     for (const order of sorted) {
+      if (!lots.length) costs.clear();
       let remaining = order.qty;
       const parts: { lot: typeof order; qty: number }[] = [];
       const target = links.get(order.id);
@@ -607,24 +613,17 @@ export class BitgetClient {
             ? lot.qty
             : 0
           : lot.qty - (reserved.get(lot.id) || 0);
-      let candidates =
+      const candidates =
         order.open || order.positionOpenPrice || reserved.has(order.id)
           ? []
           : lots.filter((l) => l.side !== order.side && available(l) > EPS);
-      const matched = candidates.filter(
-        (l) =>
-          order.close &&
-          Math.abs(l.price - order.close.openPrice) < EPS &&
-          available(l) + EPS >= remaining,
-      );
       if (
         candidates.length > 1 &&
         candidates.reduce((sum, l) => sum + available(l), 0) > remaining + EPS
       ) {
-        // FIFO 仅保留为估算。最后剩下的那笔同样受前面不确定配对的影响。
+        // 缺少明确关联时按开仓顺序分配。避免在下一次同步中把该结果当成已确认的关联。
         for (const lot of candidates) lot.ambiguous = true;
       }
-      if (matched.length === 1) candidates = matched;
       for (const lot of candidates) {
         if (remaining <= EPS) break;
         const qty = Math.min(remaining, available(lot));
@@ -637,12 +636,28 @@ export class BitgetClient {
       }
       if (remaining > EPS && (order.close || target))
         throw Error('缺少对应开仓委托，请提前同步起始日期');
-      if (remaining > EPS) lots.push({ ...order, qty: remaining });
+      const long = parts[0]?.lot.side === 'buy';
+      const ambiguous = !target && parts.some((p) => p.lot.ambiguous);
+      const uniform = ambiguous ? costs.get(parts[0].lot.side) : undefined;
+      if (remaining > EPS) {
+        const cost = openingCosts(order.open);
+        const prior = costs.get(order.side);
+        costs.set(
+          order.side,
+          cost &&
+            (prior === undefined ||
+              (prior &&
+                prior.change === cost.change &&
+                prior.swap === cost.swap))
+            ? cost
+            : null,
+        );
+        lots.push({ ...order, qty: remaining });
+      }
       if (!parts.length) continue;
 
       // 一次平仓只生成一条交易。开仓成本按各批实际平掉的数量加权，保留全部开仓单号。
       const qty = this.roundNumber(order.qty - remaining, 8);
-      const long = parts[0].lot.side === 'buy';
       const close = order.close;
       const entryPrice =
         close && +close.openPrice > 0
@@ -654,8 +669,9 @@ export class BitgetClient {
       const exitPrice = order.price;
       const settled = settlement(
         close,
-        parts.map((p) => ({ open: p.lot.open, qty: p.qty })),
+        uniform ? [] : parts.map((p) => ({ open: p.lot.open, qty: p.qty })),
         qty,
+        uniform || undefined,
       );
       if (!(contractSize > 0) || (!settled && !(fx > 0)))
         throw Error('缺少有效合约乘数或汇率，已跳过该品种');
@@ -668,7 +684,6 @@ export class BitgetClient {
       const notional = entryPrice * qty * contractSize * (fx || 1);
       const id = symbol + '_' + order.id + '_0';
       const single = parts.length === 1 ? parts[0].lot : undefined;
-      const ambiguous = !target && parts.some((p) => p.lot.ambiguous);
       // 同期其他仓位仍在持仓快照中时，只保留唯一可确定的整笔平仓关系。
       const isolated =
         single &&
@@ -685,6 +700,9 @@ export class BitgetClient {
       trades.push({
         id,
         ambiguous: ambiguous || undefined,
+        netVerified:
+          (!!uniform && settled?.entryMatched && !settled.allocated) ||
+          undefined,
         positionMatched: !!target || isolated || undefined,
         positionOpenPrice: single?.positionOpenPrice,
         sourceOrderId: id,

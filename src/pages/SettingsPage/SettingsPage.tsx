@@ -231,7 +231,7 @@ const SettingsPage: React.FC = () => {
   };
 
   const [tab, setTab] = useState(0);
-  const { all, busy, commit } = useJournal();
+  const { all, busy, deleteTrades } = useJournal();
   const [target, choose] = useState('manual');
   const count = all.filter((t) => t.source === target).length;
   const [exporting, setExporting] = useState(false);
@@ -304,13 +304,13 @@ const SettingsPage: React.FC = () => {
           ' 笔交易及单笔复盘？每日总结将保留。' +
           (target === 'manual'
             ? ''
-            : '保留凭证时，下次自动同步可能重新导入交易。'),
+            : '之后同步会跳过这些已删除的交易，新成交仍会同步。'),
       )
     )
       return;
     if (!confirm('此操作无法撤销，仍要永久删除这 ' + count + ' 笔交易吗？'))
       return;
-    if (await commit(all.filter((t) => t.source !== target)))
+    if (await deleteTrades(all.filter((t) => t.source === target)))
       toast.success('已清除所选来源的交易');
   }
   const bitget = tab === 0;

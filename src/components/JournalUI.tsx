@@ -13,8 +13,8 @@ import { useTradeSourceView, type TradeSourceView } from '@/lib/tradeSource';
 import {
   at,
   bitgetOrderId,
-  displayableProfit,
-  inferredEntry,
+  hasTradeProfit,
+  hasBitgetCloseFill,
   closed,
   local,
   money,
@@ -121,8 +121,7 @@ export function TradeRow({
   const done = closed(t);
   const orderId = bitgetOrderId(t, done ? 'exit' : 'entry');
   const showId = grouped && !!orderId;
-  const showProfit = displayableProfit(t);
-  const inferred = inferredEntry(t);
+  const showProfit = hasTradeProfit(t);
   const stamp = done ? exit : entry;
   const date = local(at(t), 'MM/dd');
   const caption = showId
@@ -159,14 +158,12 @@ export function TradeRow({
             {showProfit ? (
               <b className={tone(t.profit)}>{money(t.profit)}</b>
             ) : (
-              <b className="muted">—</b>
+              <strong className="muted">—</strong>
             )}
             <small>
               {[
-                inferred && showProfit && '估算',
                 pending(t) && '待复盘',
-                !inferred &&
-                  showProfit &&
+                showProfit &&
                   Number.isFinite(t.profitPercent) &&
                   percent(t.profitPercent),
               ]
@@ -184,15 +181,19 @@ export function TradeRow({
           <div>
             <small>
               {showEntryPrice
-                ? inferred
-                  ? '参考入场价'
-                  : '入场价'
+                ? '入场价'
                 : '入场' + (overnight ? ' ' + local(entry.day, 'MM/dd') : '')}
             </small>
             <span>{showEntryPrice ? number(t.entryPrice) : entry.short}</span>
           </div>
           <div>
-            <small>{showExitPrice ? '平仓价' : '平仓'}</small>
+            <small>
+              {showExitPrice
+                ? !hasBitgetCloseFill(t)
+                  ? '平仓委托价'
+                  : '平仓价'
+                : '平仓'}
+            </small>
             <span>
               {showExitPrice
                 ? number(t.exitPrice)

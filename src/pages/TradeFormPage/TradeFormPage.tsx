@@ -9,6 +9,7 @@ import {
   local,
   money,
   tone,
+  hasTradeProfit,
   percent,
   calculate,
   systemTag,
@@ -249,8 +250,12 @@ export default function TradeFormPage() {
             <h2>
               {t.symbol} · {short ? '做空' : '做多'}
             </h2>
-            <b className={tone(done ? t.profit : 0)}>
-              {done ? money(t.profit) : '持仓中'}
+            <b className={tone(hasTradeProfit(t) ? t.profit : 0)}>
+              {done
+                ? hasTradeProfit(t)
+                  ? money(t.profit)
+                  : '净盈亏未确认'
+                : '持仓中'}
             </b>
           </div>
           <button

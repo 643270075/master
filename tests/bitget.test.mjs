@@ -239,8 +239,9 @@ test('未核对的金额仍只显示正负号，缺少可统计金额时显示�
   assert.equal(profitTotal(stats([{ ...trade, profit: 0 }])), '$0.00');
   assert.equal(
     profitTotal(stats([{ ...trade, profit: 5, bitget: { ambiguous: true } }])),
-    '—',
+    '+$5.00',
   );
+  assert.equal(profitTotal(stats([{ ...trade, profit: null }])), '—');
 });
 test('部分平仓分摊手续费，剩余持仓使用持仓均价', async () => {
   const { items } = await simulate(
@@ -354,6 +355,7 @@ test('可选本地历史响应回放', { skip: !process.env.BITGET_REPLAY }, asy
 
 const { mergeBitget, mergeGate, buildBitgetSyncPlan } =
   await import('../src/lib/syncRecords.ts');
+const { excludeTrades } = await import('../src/lib/tradeExclusions.ts');
 const manual = {
   id: 'manual',
   source: 'manual',
@@ -418,6 +420,68 @@ test('原有持仓变成平仓时沿用本机 ID，且不会误删未返回的 G
   assert.equal(mergeBitget(result.next, items).next.length, 1);
   const gate = mergeGate(result.next, [gateItem]).next;
   assert.deepEqual(mergeGate(gate, []).next, gate);
+});
+
+test('删除 Bitget 分笔后跳过原平仓号，保留同仓后续平仓与其他来源', async () => {
+  const position = {
+    symbol,
+    positionId: '1',
+    side: 'buy',
+    qty: 1,
+    openPrice: 100,
+  };
+  const fills = (
+    await simulate([order(1, 'buy', 100, 2), closed, order(3, 'sell', 121)])
+  ).items;
+  const trades = mergeBitget([manual], fills).next;
+  const deleted = trades.find((t) => t.sourceOrderId === 'NAS100_2_0');
+  const sibling = {
+    ...deleted,
+    id: 'legacy',
+    sourceOrderId: 'NAS100_2_1',
+    tags: [],
+  };
+  const remaining = (
+    await simulate([order(1, 'buy', 100, 2), closed], [], [position])
+  ).items;
+  const open = mergeBitget(
+    [],
+    remaining.filter((t) => t.status === 'open'),
+  ).next[0];
+  const result = excludeTrades(
+    [...trades, sibling, open],
+    [sibling, open],
+    new Set(),
+  );
+  assert.ok(!result.items.includes(sibling) && !result.items.includes(deleted));
+  const { created, updated, next } = mergeBitget(
+    result.items,
+    fills,
+    result.excluded,
+  );
+  assert.equal(created + updated, 0);
+  assert.deepEqual(
+    next.map((t) => t.sourceOrderId),
+    [undefined, 'NAS100_3_0'],
+  );
+  assert.equal(mergeBitget(next, remaining, result.excluded).created, 0);
+  assert.equal(mergeGate(next, [gateItem], result.excluded).created, 1);
+});
+
+test('删除 Gate 持仓后跳过同仓位的历史记录，新仓位仍会同步', () => {
+  const openedGate = { ...gateItem, isClosed: false };
+  const original = mergeGate([manual], [openedGate]).next;
+  const result = excludeTrades(original, [original[1]], new Set());
+  const again = mergeGate(
+    result.items,
+    [gateItem, { ...gateItem, id: '2' }],
+    result.excluded,
+  );
+  assert.equal(again.created, 1);
+  assert.deepEqual(
+    again.next.map((t) => t.id),
+    ['manual', 'gate_2'],
+  );
 });
 
 const { ordered, stats, estimated } = await import('../src/lib/journal.ts');
@@ -734,8 +798,7 @@ test('两笔持仓合并平仓，迁移两笔持仓笔记并保留单一平仓�
 
 const { tradeTimes, orderTimeTargets } =
   await import('../src/lib/tradeTimes.ts');
-const { displayableProfit, inferredEntry, hasTradeProfit } =
-  await import('../src/lib/journal.ts');
+const { inferredEntry, hasTradeProfit } = await import('../src/lib/journal.ts');
 const dayTrade = {
   source: 'bitget',
   status: 'closed',
@@ -1091,10 +1154,10 @@ test('同向三仓无流水时标记整组，按仓位与平仓号成组修正�
     '70.80',
   );
   assert.equal(stats(previous).closedCount, 3);
-  assert.equal(stats(previous).omitted, 3);
-  assert.equal(stats(previous).count, 0);
-  assert.equal(stats(previous).rate, '—');
-  assert.equal(stats(previous).sum, 0);
+  assert.equal(stats(previous).omitted, 0);
+  assert.equal(stats(previous).count, 3);
+  assert.equal(stats(previous).wins, 2);
+  assert.equal(stats(previous).sum, 70.8);
   const sources = {
     NAS100: {
       2303394: +new Date('2026-12-22T16:36:56'),
@@ -1105,11 +1168,10 @@ test('同向三仓无流水时标记整组，按仓位与平仓号成组修正�
   assert.equal(times.entry.short, '约16:36:56');
   assert.equal(times.exit.short, '约17:10:48');
   assert.equal(times.elapsed, '约33分52秒');
-  assert.match(times.note, /估算/);
-  assert.ok(previous.every(displayableProfit));
+  assert.match(times.note, /按开仓顺序/);
   assert.ok(previous.every(inferredEntry));
-  assert.ok(!previous.some(hasTradeProfit));
-  assert.equal(displayableProfit({ ...previous[0], profit: null }), false);
+  assert.ok(previous.every(hasTradeProfit));
+  assert.equal(hasTradeProfit({ ...previous[0], profit: null }), false);
   assert.throws(
     () => reconcile(previous, linkedCsv.split('\n').slice(0, 2).join('\n')),
     /成组/,
@@ -1153,7 +1215,7 @@ test('同向三仓无流水时标记整组，按仓位与平仓号成组修正�
   );
   assert.deepEqual(mergeBitget(fixed, again.items).next, fixed);
 });
-test('同向仓位仅有平仓时间时仍查开仓号，缓存按单号复用，不把推断当成交', () => {
+test('同向仓位按先开先平也自动查开仓时间并显示持仓时长', () => {
   const t = {
     ...dayTrade,
     entryDate: '2026-12-22',
@@ -1164,12 +1226,20 @@ test('同向仓位仅有平仓时间时仍查开仓号，缓存按单号复用�
   const clock = +new Date('2026-12-23T00:24:00');
   const cache = { NAS100: { 2320799: +new Date('2026-12-22T23:18:12') } };
   assert.deepEqual(
-    orderTimeTargets([t, t], cache, clock).map((x) => x.id),
+    orderTimeTargets([t, t], {}, clock).map((x) => x.id),
+    ['2320799', '100'],
+  );
+  assert.deepEqual(
+    orderTimeTargets([t], cache, clock).map((x) => x.id),
     ['100'],
   );
   cache.NAS100[100] = +new Date('2026-12-22T23:10:02');
   assert.deepEqual(orderTimeTargets([t], cache, clock), []);
   assert.equal(tradeTimes(t, cache).elapsed, '约8分10秒');
+  assert.equal(
+    tradeTimes({ ...t, bitget: dayTrade.bitget }, cache).elapsed,
+    '约8分10秒',
+  );
   const direct = {
     ...t,
     entryDate: '2026-12-22T23:10:00',
@@ -1264,6 +1334,69 @@ test('平仓流水可通过唯一成交均价找开仓；相同成交价或仅�
     assert.ok(other.items.every((t) => t.ambiguous));
   }
 });
+test('同价并行仓位按流水和先开先平计算，开仓费用不同时也计入统计', async () => {
+  const orders = [
+    opened,
+    order(2),
+    order(3, 'sell', 119),
+    order(4, 'sell', 95),
+  ];
+  const rows = [
+    entry,
+    { ...entry, id: '2', orderId: '2' },
+    { ...exit, id: '3', orderId: '3' },
+    {
+      ...exit,
+      id: '4',
+      orderId: '4',
+      closePrice: 95,
+      cashFlow: -6,
+      swap: 0,
+      balanceChange: -6,
+    },
+  ];
+  const { items } = await simulate(orders, rows);
+  const saved = mergeBitget([], items).next;
+  assert.ok(saved.every(inferredEntry));
+  assert.ok(saved.every(hasTradeProfit));
+  assert.deepEqual(
+    saved.map((t) => t.profit),
+    [-7, 15],
+  );
+  assert.equal(stats(saved).sum, 8);
+  assert.equal(stats(saved).omitted, 0);
+  assert.equal(stats(saved).estimates, 0);
+  const again = await simulate(
+    orders,
+    [],
+    [],
+    buildBitgetSyncPlan(saved, { mode: 'full' }).params,
+  );
+  assert.deepEqual(mergeBitget(saved, again.items).next, saved);
+  for (const [partial, expected] of [
+    [rows.filter((r) => r.orderId !== '2'), [-6, 15]],
+    [
+      rows.map((r) => (r.orderId === '2' ? { ...r, balanceChange: -2 } : r)),
+      [-8, 15],
+    ],
+  ]) {
+    const { items } = await simulate(orders, partial);
+    const uncertain = mergeBitget([], items).next;
+    assert.ok(uncertain.every(inferredEntry));
+    assert.ok(uncertain.every((t) => !t.bitget.netVerified));
+    assert.ok(uncertain.every(hasTradeProfit));
+    assert.deepEqual(
+      uncertain.map((t) => t.profit),
+      expected,
+    );
+    assert.deepEqual(
+      uncertain.map((t) => t.bitget.settlement.closingChange),
+      [-6, 16],
+    );
+    assert.equal(stats(uncertain).omitted, 0);
+    assert.equal(stats(uncertain).sum, expected[0] + expected[1]);
+  }
+});
 test('平仓指定仓位优先，预留手数，先开的可以先平也可以最后平', async () => {
   const original = { ...spec };
   Object.assign(spec, { commissionRate: '3', commissionType: '0' });
@@ -1285,6 +1418,18 @@ test('平仓指定仓位优先，预留手数，先开的可以先平也可以�
       ],
     );
     assert.ok(items.every((t) => !t.ambiguous));
+    const fifo = (await simulate([...concurrentOrders].reverse())).items;
+    assert.deepEqual(
+      fifo.map((t) => [t.exitOrderId, t.entryOrderIds[0], t.profit]),
+      [
+        ['2304879', '2303394', 262.9],
+        ['2304863', '2303375', 210.4],
+        ['2304659', '2301012', -419.6],
+      ],
+    );
+    const aggregate = stats(mergeBitget([], fifo).next);
+    assert.equal(aggregate.count, 3);
+    assert.equal(aggregate.sum, stats(mergeBitget([], items).next).sum);
     const forward = await simulate([
       order(1, 'sell'),
       order(2, 'sell'),

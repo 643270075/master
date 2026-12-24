@@ -52,7 +52,6 @@ function moment(t: Trade, side: Side, cache: OrderTimes) {
     source === 'ledger';
   let time = timed ? +date : NaN;
   let origin = timed && source === 'ledger' ? '流水' : '';
-  // 委托本身的时间可以精确，但它和本次平仓的对应关系仍可能只是推断。
   const approximate =
     (entry && inferredEntry(t)) || (bitget && !(timed && confirmed));
   if (approximate) {
@@ -121,10 +120,10 @@ export function tradeTimes(t: Trade, cache: OrderTimes = {}, now = Date.now()) {
   const note =
     span < 0
       ? '时间顺序异常，暂不计算持仓时长。'
-      : inferredEntry(t)
-        ? '多笔仓位同时存在，入场时间和持仓时长按推测的开仓单估算。'
-        : entry.origin === '下单'
-          ? '入场时间和持仓时长按核对表的下单时间估算，挂单等待时间也算在内。'
+      : entry.origin === '下单'
+        ? '入场时间和持仓时长按核对表的下单时间估算，挂单等待时间也算在内。'
+        : entry.known && inferredEntry(t)
+          ? '入场和持仓时长按开仓顺序匹配。'
           : (entry.known && entry.approximate) ||
               (done && exit.known && exit.approximate)
             ? '标“约”的时间来自历史委托区间，可能与实际成交时间有偏差。'

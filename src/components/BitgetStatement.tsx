@@ -2,7 +2,13 @@ import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useJournal } from '@/lib/JournalProvider';
 import { header, reconcile } from '@/lib/bitgetStatement';
-import { bitgetOrderId, local, money, tone } from '@/lib/journal';
+import {
+  bitgetOrderId,
+  hasTradeProfit,
+  local,
+  money,
+  tone,
+} from '@/lib/journal';
 
 export function BitgetStatement({ syncing }: { syncing: boolean }) {
   const { all, busy, commit } = useJournal();
@@ -18,7 +24,9 @@ export function BitgetStatement({ syncing }: { syncing: boolean }) {
     }
   const updates = preview?.updates;
   const changes = updates ? [...updates.values()] : [];
-  const before = new Map(all.map((t) => [t.id, t.profit]));
+  const before = new Map(
+    all.filter(hasTradeProfit).map((t) => [t.id, t.profit]),
+  );
   const total = changes.reduce((sum, t) => sum + t.profit, 0);
   const clear = () => {
     setText('');
@@ -82,7 +90,11 @@ export function BitgetStatement({ syncing }: { syncing: boolean }) {
                   {local(t.exitDate, 'MM/dd HH:mm:ss')}
                 </small>
                 <b>
-                  <small>原 {money(before.get(t.id))}</small>
+                  <small>
+                    {before.has(t.id)
+                      ? '原 ' + money(before.get(t.id))
+                      : '原净盈亏未确认'}
+                  </small>
                   <br />
                   <span className={tone(t.profit)}>{money(t.profit)}</span>
                 </b>

@@ -329,6 +329,20 @@ export async function resolveDays(
 export const finite = (v: unknown) =>
   v != null && String(v).trim() !== '' && Number.isFinite(Number(v));
 const closeEnough = (a: number, b: number) => Math.abs(a - b) < 1e-8;
+export function openingCosts(row: LedgerRow | undefined) {
+  if (
+    !row ||
+    !(+row.qty > 0) ||
+    !finite(row.balanceChange) ||
+    !finite(row.cashFlow) ||
+    +row.cashFlow !== 0
+  )
+    return;
+  return {
+    change: +row.balanceChange / +row.qty,
+    swap: finite(row.swap) ? +row.swap / +row.qty : undefined,
+  };
+}
 export function matchLedger(rows: LedgerRow[], qty: number, closing: boolean) {
   if (
     !rows.length ||
@@ -374,25 +388,21 @@ export function settlement(
   close: LedgerRow | undefined,
   parts: { open: LedgerRow | undefined; qty: number }[],
   qty: number,
+  uniformCosts?: ReturnType<typeof openingCosts>,
 ) {
   if (!close || !finite(close.balanceChange)) return;
   const ratio = qty / +close.qty;
-  let entryChange = 0,
-    entrySwap = 0,
-    entryMatched = true;
+  let entryChange = (uniformCosts?.change ?? 0) * qty,
+    entrySwap = (uniformCosts?.swap ?? 0) * qty,
+    entryMatched = !!uniformCosts || parts.length > 0;
   for (const { open, qty: used } of parts) {
-    if (
-      !open ||
-      !finite(open.balanceChange) ||
-      !finite(open.cashFlow) ||
-      +open.cashFlow !== 0
-    ) {
+    const cost = openingCosts(open);
+    if (!cost) {
       entryMatched = false;
       continue;
     }
-    const fraction = used / +open.qty;
-    entryChange += +open.balanceChange * fraction;
-    entrySwap += (+open.swap || 0) * fraction;
+    entryChange += cost.change * used;
+    entrySwap += (cost.swap ?? 0) * used;
   }
   entryChange = +entryChange.toFixed(10);
   const closingChange = +(+close.balanceChange * ratio).toFixed(10);

@@ -129,6 +129,24 @@ body {
 .journal.hasTabs main {
   padding-bottom: calc(94px + var(--insetBottom));
 }
+.pullSync {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  overflow-anchor: none;
+  color: var(--sub);
+  font-size: 13px;
+}
+.pullSync > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pullSync .lucide {
+  width: 15px;
+  height: 15px;
+  color: var(--primary);
+}
 .appbar {
   position: sticky;
   top: 0;

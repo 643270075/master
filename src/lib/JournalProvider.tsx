@@ -11,6 +11,7 @@ import {
 import { loadTradeRecords, saveTradeRecords } from './tradeStore';
 import { matchesSourceView, useTradeSourceView } from './tradeSource';
 import { stats, ordered, today, type Trade } from './journal';
+import { excludeTrades } from './tradeExclusions';
 import { toast } from 'sonner';
 
 interface Journal {
@@ -19,8 +20,11 @@ interface Journal {
   busy: boolean;
   date: string;
   commit: (next: Trade[]) => Promise<boolean>;
+  deleteTrades: (selected: Trade[]) => Promise<boolean>;
   readLatest: () => Trade[];
-  applySync: (merge: (current: Trade[]) => Trade[]) => Promise<void>;
+  applySync: (
+    merge: (current: Trade[], excluded: ReadonlySet<string>) => Trade[],
+  ) => Promise<void>;
 }
 const Context = createContext<Journal>(null);
 export const useJournal = () => useContext(Context);
@@ -32,11 +36,13 @@ export function JournalProvider({ children }: { children: ReactNode }) {
   const [date, setDate] = useState(today);
   const writes = useRef(Promise.resolve());
   const latest = useRef<Trade[]>(null);
+  const excluded = useRef<ReadonlySet<string>>(new Set());
   const readLatest = useCallback(() => latest.current, []);
   const load = () => {
     setError(false);
     loadTradeRecords<Trade>()
-      .then((items) => {
+      .then(({ items, excluded: savedExclusions }) => {
+        excluded.current = savedExclusions;
         latest.current = items;
         setAll(items);
       })
@@ -83,23 +89,52 @@ export function JournalProvider({ children }: { children: ReactNode }) {
     } catch {}
   }, [rows, all]);
   // 网络请求可以并行，写入串行执行。每次合并都以最近一次成功保存的版本为准。
-  const applySync = useCallback((merge: (current: Trade[]) => Trade[]) => {
-    const write = writes.current.then(async () => {
-      const current = latest.current;
-      const next = merge(current);
-      if (current === next) return;
-      setBusy(true);
-      try {
-        const saved = await saveTradeRecords(next);
-        latest.current = saved;
-        setAll(saved);
-      } finally {
-        setBusy(false);
-      }
-    });
-    writes.current = write.catch(() => {});
-    return write;
-  }, []);
+  const writeJournal = useCallback(
+    (
+      change: (
+        current: Trade[],
+        exclusions: ReadonlySet<string>,
+      ) => { items: Trade[]; excluded: ReadonlySet<string> },
+    ) => {
+      const write = writes.current.then(async () => {
+        const current = latest.current;
+        const next = change(current, excluded.current);
+        if (current === next.items && excluded.current === next.excluded)
+          return;
+        setBusy(true);
+        try {
+          const saved = await saveTradeRecords(next.items, next.excluded);
+          excluded.current = next.excluded;
+          latest.current = saved;
+          setAll(saved);
+        } finally {
+          setBusy(false);
+        }
+      });
+      writes.current = write.catch(() => {});
+      return write;
+    },
+    [],
+  );
+  const applySync = useCallback<Journal['applySync']>(
+    (merge) =>
+      writeJournal((current, excluded) => ({
+        items: merge(current, excluded),
+        excluded,
+      })),
+    [writeJournal],
+  );
+  async function deleteTrades(selected: Trade[]) {
+    try {
+      await writeJournal((current, excluded) =>
+        excludeTrades(current, selected, excluded),
+      );
+      return true;
+    } catch {
+      toast.error('删除失败，请检查本机存储空间后重试');
+      return false;
+    }
+  }
   async function commit(next: Trade[]) {
     try {
       await applySync((current) => {
@@ -133,7 +168,16 @@ export function JournalProvider({ children }: { children: ReactNode }) {
     );
   return (
     <Context.Provider
-      value={{ all, rows, date, busy, commit, readLatest, applySync }}
+      value={{
+        all,
+        rows,
+        date,
+        busy,
+        commit,
+        deleteTrades,
+        readLatest,
+        applySync,
+      }}
     >
       {children}
     </Context.Provider>

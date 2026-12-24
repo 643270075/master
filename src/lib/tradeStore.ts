@@ -5,6 +5,7 @@ const RECORDS_STORE_KEY = 'mobile_trade_records_v1';
 
 interface ITradeRecordsPayload<T = unknown> {
   items: T[];
+  excludedSyncOrders?: string[];
   updatedAt?: string;
 }
 
@@ -184,21 +185,35 @@ export const writeCachedTradeRecords = <T = unknown>(records: T[]) => {
 
 export const loadTradeRecords = async <T = unknown>() => {
   const raw = await getStoredValue(RECORDS_STORE_KEY);
-  if (raw === null) return readCachedTradeRecords<T>();
+  if (raw === null)
+    return { items: readCachedTradeRecords<T>(), excluded: new Set<string>() };
   const parsed = JSON.parse(raw);
   const items = Array.isArray(parsed) ? parsed : parsed?.items;
   if (!Array.isArray(items) || !items.flat(Infinity).every(isTradeRecordLike)) {
     throw new Error('本地记录格式异常，已暂停写入');
   }
+  const keys: unknown = parsed?.excludedSyncOrders;
+  if (
+    keys !== undefined &&
+    (!Array.isArray(keys) || keys.some((key) => typeof key !== 'string'))
+  )
+    throw new Error('本地同步过滤记录格式异常');
   const stored = normalizeTradeRecords<T>(items);
   writeCachedTradeRecords(stored);
-  return stored;
+  return {
+    items: stored,
+    excluded: new Set<string>(Array.isArray(keys) ? keys : []),
+  };
 };
 
-export const saveTradeRecords = async <T = unknown>(records: T[]) => {
+export const saveTradeRecords = async <T = unknown>(
+  records: T[],
+  excluded: ReadonlySet<string>,
+) => {
   const normalized = normalizeTradeRecords<T>(records);
   const payload: ITradeRecordsPayload<T> = {
     items: normalized,
+    excludedSyncOrders: [...excluded],
     updatedAt: new Date().toISOString(),
   };
   await setStoredValue(RECORDS_STORE_KEY, JSON.stringify(payload));

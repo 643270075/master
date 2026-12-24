@@ -1,8 +1,8 @@
 import { useState, useEffect, type PointerEvent } from 'react';
-import { format } from 'date-fns';
+import { format, parseISO, endOfDay } from 'date-fns';
 import { ChartCandlestick, RefreshCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { BitgetClient } from '@/lib/bitgetClient';
-import { closed, type Trade } from '@/lib/journal';
+import { closed, hasBitgetCloseFill, type Trade } from '@/lib/journal';
 import { tradeTimes } from '@/lib/tradeTimes';
 import { useSync } from '@/lib/SyncProvider';
 import {
@@ -10,6 +10,7 @@ import {
   chartWindow,
   intervals,
   loadCandles,
+  locate,
   minute,
   reviewStats,
   type Candle,
@@ -43,8 +44,12 @@ function CandlePlot({
   levels,
   digits,
   paged,
+  closeOnly,
+  closePriceKnown,
 }: {
   paged: boolean;
+  closeOnly: boolean;
+  closePriceKnown: boolean;
   bars: Candle[];
   step: number;
   entry: number;
@@ -202,7 +207,7 @@ function CandlePlot({
             </g>
           );
         })}
-        {shadeStart != null && shadeEnd != null && (
+        {!closeOnly && shadeStart != null && shadeEnd != null && (
           <rect
             x={shadeStart}
             y="8"
@@ -262,14 +267,28 @@ function CandlePlot({
           )}
         {done &&
           b != null &&
-          marker(
-            b,
-            t.exitPrice,
-            '出',
-            gold,
-            increasing,
-            closeTogether ? 14 : 0,
-          )}
+          (!closeOnly || closePriceKnown ? (
+            marker(
+              b,
+              t.exitPrice,
+              '出',
+              gold,
+              increasing,
+              closeTogether ? 14 : 0,
+            )
+          ) : (
+            <g data-marker="平仓时刻">
+              <path d={`M${b} 25 V222`} stroke={gold} strokeDasharray="4 4" />
+              <text
+                x={Math.min(right - 45, b + 3)}
+                y={20}
+                fill={gold}
+                fontSize={11}
+              >
+                平仓时刻
+              </text>
+            </g>
+          ))}
         {[0, 1].map((i) => (
           <text
             key={i}
@@ -285,13 +304,15 @@ function CandlePlot({
       </svg>
       {!paged && (
         <div className="chartTools">
-          <button
-            type="button"
-            disabled={first < 0}
-            onClick={() => move(first)}
-          >
-            定位入场
-          </button>
+          {!closeOnly && (
+            <button
+              type="button"
+              disabled={first < 0}
+              onClick={() => move(first)}
+            >
+              定位入场
+            </button>
+          )}
           {done && (
             <button
               type="button"
@@ -301,22 +322,24 @@ function CandlePlot({
               定位平仓
             </button>
           )}
-          <button
-            type="button"
-            disabled={
-              first < 0 ||
-              last < first ||
-              (!zoom && first <= 9 && last >= bars.length - 10)
-            }
-            aria-pressed={zoom}
-            onClick={() => {
-              select(null);
-              setZoom(!zoom);
-            }}
-          >
-            {zoom ? <ZoomOut /> : <ZoomIn />}
-            {zoom ? '全景' : '放大'}
-          </button>
+          {!closeOnly && (
+            <button
+              type="button"
+              disabled={
+                first < 0 ||
+                last < first ||
+                (!zoom && first <= 9 && last >= bars.length - 10)
+              }
+              aria-pressed={zoom}
+              onClick={() => {
+                select(null);
+                setZoom(!zoom);
+              }}
+            >
+              {zoom ? <ZoomOut /> : <ZoomIn />}
+              {zoom ? '全景' : '放大'}
+            </button>
+          )}
         </div>
       )}
     </>
@@ -326,26 +349,35 @@ function CandlePlot({
 export default function TradeChart({ t }: { t: Trade }) {
   const { orderTimes } = useSync();
   const done = closed(t);
+  const market = t.source === 'bitget';
   const [now, refresh] = useState(Date.now);
   const { entry, exit, elapsed } = tradeTimes(t, orderTimes || {}, now);
+  const closeOnly =
+    market && done && (!entry.known || !exit.known || entry.time > exit.time);
   const digits = t.entryPrice >= 1000 ? 2 : t.entryPrice >= 10 ? 4 : 6;
-  const end = done ? exit.time : now;
-  const span = end - entry.time;
+  const exitDay =
+    closeOnly && !exit.known && exit.day ? parseISO(exit.day) : undefined;
+  const start = closeOnly ? (exitDay ? +exitDay : exit.time) : entry.time;
+  const end = exitDay
+    ? Math.min(now, +endOfDay(exitDay))
+    : done
+      ? exit.time
+      : now;
+  const span = end - start;
   const [choice, choose] = useState<Interval>();
   const [page, setPage] = useState<number>();
   const interval = choice ?? autoInterval(span);
   const [quote, setSide] = useState<QuoteSide>();
   const side = quote ?? (t.direction === 'long' ? 'sell' : 'buy');
-  const market = t.source === 'bitget';
   const ready =
     market && !!interval && Number.isFinite(span) && span >= 0 && end <= now;
   const { count, index } = ready
-    ? chartWindow(interval, entry.time, end, page ?? (done ? 0 : Infinity))
+    ? chartWindow(interval, start, end, page ?? (done ? 0 : Infinity))
     : { count: 1, index: 0 };
   const paged = count > 1;
   const key = JSON.stringify([
     t.symbol,
-    entry.time,
+    start,
     end,
     interval,
     side,
@@ -365,7 +397,7 @@ export default function TradeChart({ t }: { t: Trade }) {
     loadCandles(
       (q) => client.getCandles(q, signal),
       { symbol: t.symbol, interval, side },
-      entry.time,
+      start,
       end,
       now,
       index,
@@ -389,21 +421,32 @@ export default function TradeChart({ t }: { t: Trade }) {
           });
       });
     return () => controller.abort();
-  }, [ready, key, interval, t.symbol, side, entry.time, end, now, index]);
+  }, [ready, key, interval, t.symbol, side, start, end, now, index]);
   const data = result?.key === key ? result : null;
   const bars = data?.bars || [];
-  const { first, last, excursion, before } = reviewStats(
-    bars,
-    interval || '1m',
-    entry.time,
-    end,
-    t.entryPrice,
-    t.direction === 'short',
-  );
-  const tp = t.bitget?.takeProfit,
-    sl = t.bitget?.stopLoss;
-  const levels: Level[] = [{ label: '入场', value: t.entryPrice, color: blue }];
-  if (done) levels.push({ label: '平仓', value: t.exitPrice, color: gold });
+  const { first, last, excursion, before } = closeOnly
+    ? {
+        first: -1,
+        last: locate(bars, exit.time, intervals[interval || '1m'] * minute),
+        excursion: undefined,
+        before: undefined,
+      }
+    : reviewStats(
+        bars,
+        interval || '1m',
+        entry.time,
+        end,
+        t.entryPrice,
+        t.direction === 'short',
+      );
+  const tp = closeOnly ? undefined : t.bitget?.takeProfit,
+    sl = closeOnly ? undefined : t.bitget?.stopLoss;
+  const closePriceKnown = hasBitgetCloseFill(t);
+  const levels: Level[] = closeOnly
+    ? []
+    : [{ label: '入场', value: t.entryPrice, color: blue }];
+  if (done && (!closeOnly || closePriceKnown))
+    levels.push({ label: '平仓', value: t.exitPrice, color: gold });
   if (tp > 0) levels.push({ label: '止盈', value: tp, color: green });
   if (sl > 0) levels.push({ label: '止损', value: sl, color: red });
   const points =
@@ -412,13 +455,15 @@ export default function TradeChart({ t }: { t: Trade }) {
   const approximate = entry.approximate || (done && exit.approximate);
   const message = !market
     ? '该来源暂无 K 线，以下为记录价格。'
-    : !entry.known || (done && !exit.known)
-      ? '待补齐交易时刻后显示 K 线。仅有日期时无法定位。'
-      : !ready
-        ? '交易时间超出图表范围。'
-        : !data
-          ? '正在读取 Bitget 行情…'
-          : data.error;
+    : closeOnly && !exit.day
+      ? '没有平仓时间或日期，暂无法定位行情。'
+      : !closeOnly && (!entry.known || (done && !exit.known))
+        ? '待补齐交易时刻后显示 K 线。仅有日期时无法定位。'
+        : !ready
+          ? '交易时间超出图表范围。'
+          : !data
+            ? '正在读取 Bitget 行情…'
+            : data.error;
   return (
     <section className="reviewChart" aria-label="交易图表">
       <div className="line chartHeading">
@@ -478,7 +523,7 @@ export default function TradeChart({ t }: { t: Trade }) {
             disabled={index === 0}
             onClick={() => setPage(0)}
           >
-            入场
+            {closeOnly ? '首段' : '入场'}
           </button>
           <button
             type="button"
@@ -505,7 +550,7 @@ export default function TradeChart({ t }: { t: Trade }) {
               setPage(done ? count - 1 : undefined);
             }}
           >
-            {done ? '平仓' : '最新'}
+            {exitDay ? '末段' : done ? '平仓' : '最新'}
           </button>
         </div>
       )}
@@ -521,6 +566,8 @@ export default function TradeChart({ t }: { t: Trade }) {
             paged,
             first,
             last,
+            closeOnly,
+            closePriceKnown,
             bars,
             levels,
             entry: entry.time,
@@ -530,93 +577,110 @@ export default function TradeChart({ t }: { t: Trade }) {
           }}
         />
       )}
-      <div className="priceLegend">
-        {levels.map((l) => (
-          <div key={l.label} style={{ color: l.color }}>
-            <span>{l.label}</span>
-            <b>{fmt(l.value, digits)}</b>
-            {l.label === '入场' && entry.known && (
-              <span className="legendTime">{entry.short}</span>
-            )}
-            {l.label === '平仓' && exit.known && (
-              <span className="legendTime">{exit.short}</span>
-            )}
-          </div>
-        ))}
-      </div>
-      <div className="chartFacts">
-        <div>
-          <span>{done ? '持仓时长' : '持仓至 ' + format(now, 'HH:mm')}</span>
-          <b>{elapsed}</b>
+      {levels.length > 0 && (
+        <div className="priceLegend">
+          {levels.map((l) => (
+            <div key={l.label} style={{ color: l.color }}>
+              <span>{l.label}</span>
+              <b>{fmt(l.value, digits)}</b>
+              {l.label === '入场' && entry.known && (
+                <span className="legendTime">{entry.short}</span>
+              )}
+              {l.label === '平仓' && exit.known && (
+                <span className="legendTime">{exit.short}</span>
+              )}
+            </div>
+          ))}
         </div>
-        <div>
-          <span>盈亏点数</span>
-          <b
-            style={{
-              color:
-                done && points !== 0 ? (points > 0 ? green : red) : undefined,
-            }}
-          >
-            {done ? signed(points, digits) + ' 点' : '持仓中'}
-          </b>
-        </div>
-        {excursion && (
+      )}
+      {!closeOnly && (
+        <div className="chartFacts">
           <div>
-            <span>最大浮盈 / 浮亏 · 点（按 K 线估算）</span>
-            <b>
-              {signed(excursion.mfe, digits)} / {signed(-excursion.mae, digits)}
+            <span>{done ? '持仓时长' : '持仓至 ' + format(now, 'HH:mm')}</span>
+            <b>{elapsed}</b>
+          </div>
+          <div>
+            <span>盈亏点数</span>
+            <b
+              style={{
+                color:
+                  done && points !== 0 ? (points > 0 ? green : red) : undefined,
+              }}
+            >
+              {done ? signed(points, digits) + ' 点' : '持仓中'}
             </b>
           </div>
-        )}
-        {before && (
-          <div>
-            <span>入场前 60 分钟</span>
-            <b>{signed(before.change, digits)} 点</b>
-            {before.position != null && (
-              <span>
-                {before.position > 100
-                  ? '入场高于区间'
-                  : before.position < 0
-                    ? '入场低于区间'
-                    : '入场位于区间 ' + before.position + '%'}
-              </span>
-            )}
-          </div>
-        )}
-        {done && sl > 0 && risk > 0 && (
-          <div>
-            <span>盈亏倍数 · 按止损</span>
-            <b>{(points / risk).toFixed(2)} R</b>
-          </div>
-        )}
-        {done &&
-          sl > 0 &&
-          risk > 0 &&
-          tp > 0 &&
-          (tp - t.entryPrice) * (t.direction === 'short' ? -1 : 1) > 0 && (
+          {excursion && (
             <div>
-              <span>目标盈亏比</span>
-              <b>{(Math.abs(tp - t.entryPrice) / risk).toFixed(2)} : 1</b>
+              <span>最大浮盈 / 浮亏 · 点（按 K 线估算）</span>
+              <b>
+                {signed(excursion.mfe, digits)} /{' '}
+                {signed(-excursion.mae, digits)}
+              </b>
             </div>
           )}
-        {t.strategy && (
-          <div>
-            <span>策略</span>
-            <b>{t.strategy}</b>
-          </div>
-        )}
-      </div>
+          {before && (
+            <div>
+              <span>入场前 60 分钟</span>
+              <b>{signed(before.change, digits)} 点</b>
+              {before.position != null && (
+                <span>
+                  {before.position > 100
+                    ? '入场高于区间'
+                    : before.position < 0
+                      ? '入场低于区间'
+                      : '入场位于区间 ' + before.position + '%'}
+                </span>
+              )}
+            </div>
+          )}
+          {done && sl > 0 && risk > 0 && (
+            <div>
+              <span>盈亏倍数 · 按止损</span>
+              <b>{(points / risk).toFixed(2)} R</b>
+            </div>
+          )}
+          {done &&
+            sl > 0 &&
+            risk > 0 &&
+            tp > 0 &&
+            (tp - t.entryPrice) * (t.direction === 'short' ? -1 : 1) > 0 && (
+              <div>
+                <span>目标盈亏比</span>
+                <b>{(Math.abs(tp - t.entryPrice) / risk).toFixed(2)} : 1</b>
+              </div>
+            )}
+          {t.strategy && (
+            <div>
+              <span>策略</span>
+              <b>{t.strategy}</b>
+            </div>
+          )}
+        </div>
+      )}
       <div className="chartNotes">
+        {closeOnly && (
+          <p>
+            {exitDay
+              ? '仅有平仓日期，显示当天附近行情。'
+              : '显示平仓前后行情。'}
+            当前时间数据无法定位完整的持仓区间。
+          </p>
+        )}
+        {closeOnly && exit.known && exit.approximate && (
+          <p>平仓时刻按历史委托的时间区间估算。</p>
+        )}
         {ready && interval === '5m' && (
           <p>5 分钟 K 线由 Bitget 1 分钟行情合成。</p>
         )}
-        {t.tags?.some(
-          (tag) => tag.startsWith('bitget-entry-') && tag.includes('+'),
-        ) && <p>分批开仓按首笔时间、加权入场价标记。</p>}
-        {approximate && entry.known && (
+        {!closeOnly &&
+          t.tags?.some(
+            (tag) => tag.startsWith('bitget-entry-') && tag.includes('+'),
+          ) && <p>分批开仓按首笔时间、加权入场价标记。</p>}
+        {!closeOnly && approximate && entry.known && (
           <p>标“约”的时刻为估算值，进出位置可能有偏差。</p>
         )}
-        {bars.length > 0 && (
+        {!closeOnly && bars.length > 0 && (
           <p>
             {paged
               ? '当前只显示部分持仓行情，切换到较大周期可查看全程。'

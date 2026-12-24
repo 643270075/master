@@ -18,6 +18,7 @@ import {
   type SyncOptions,
 } from './syncRecords';
 import { useOrderTimes } from './useOrderTimes';
+import { syncTradeKey } from './tradeExclusions';
 import type { OrderTimes } from './tradeTimes';
 import type { Trade } from './journal';
 
@@ -41,6 +42,7 @@ type SyncContext = {
   orderTimes: OrderTimes;
   status: Record<Exchange, Status>;
   start: (source: Exchange, options?: SyncOptions) => void;
+  refresh: (source: Exchange | 'all') => Promise<string>;
   cancel: (source: Exchange) => void;
   credentialsChanged: (source: Exchange) => void;
 };
@@ -78,7 +80,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       options: SyncOptions = { mode: 'incremental' },
       automatic = false,
     ) => {
-      if (tasks.current[source]) return;
+      if (tasks.current[source]) return 'busy';
       if (source === 'bitget') timeLookup.current?.abort();
       const task: Task = { controller: new AbortController(), saving: false };
       tasks.current[source] = task;
@@ -91,7 +93,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         const bitget =
           source === 'bitget' ? await loadBitgetCredentials() : null;
         const gate = source === 'gate' ? await loadGateCredentials() : null;
-        if (!current()) return;
+        if (!current()) return 'cancelled';
         if (!bitget && !gate) {
           update(
             source,
@@ -99,11 +101,14 @@ export function SyncProvider({ children }: { children: ReactNode }) {
               ? idle
               : { phase: 'error', message: '请先在设置中保存交易所凭证' },
           );
-          return;
+          return 'missing';
         }
         lastAttempt.current[source] = Date.now();
         const initial = readLatest();
-        let merge: (trades: Trade[]) => ReturnType<typeof mergeBitget>;
+        let merge: (
+          trades: Trade[],
+          excluded: ReadonlySet<string>,
+        ) => ReturnType<typeof mergeBitget>;
         let client: BitgetClient;
         let report = '',
           partial = false;
@@ -122,7 +127,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
             : '已检查交易和持仓。';
           if (!data.items.length && partial)
             throw Error(automatic ? report : d.errors[0].message);
-          merge = (trades) => mergeBitget(trades, data.items);
+          merge = (trades, excluded) =>
+            mergeBitget(trades, data.items, excluded);
         } else {
           progress('读取今日成交与持仓');
           const data = await fetchTodayGateTradfiOrders(
@@ -132,18 +138,28 @@ export function SyncProvider({ children }: { children: ReactNode }) {
           report = data.items.length
             ? '已检查今日成交与当前持仓。'
             : '今日暂无成交与持仓。';
-          merge = (trades) => mergeGate(trades, data.items);
+          merge = (trades, excluded) => mergeGate(trades, data.items, excluded);
         }
-        if (!current()) return;
-        await applySync((trades) => {
+        if (!current()) return 'cancelled';
+        await applySync((trades, excluded) => {
           if (!current()) return trades;
-          // 拉取期间如用户删除了该来源的数据，避免旧响应把它重新写回。
+          // 用户删除的单子由过滤记录处理，其他意外缺失仍跳过写入。
           if (initial !== trades) {
             const ids = new Set(trades.map((t) => t.id));
-            if (initial.some((t) => t.source === source && !ids.has(t.id)))
+            if (
+              initial.some(
+                (t) =>
+                  t.source === source &&
+                  !ids.has(t.id) &&
+                  !excluded.has(syncTradeKey(t)),
+              )
+            )
               throw Error('本机记录已删除，已跳过本次同步。');
           }
-          const { next, created, updated, protectedCount } = merge(trades);
+          const { next, created, updated, protectedCount } = merge(
+            trades,
+            excluded,
+          );
           report =
             (created || updated
               ? '新增 ' + created + ' 笔，更新 ' + updated + ' 笔。'
@@ -172,7 +188,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
                 if (timeLookup.current === job) timeLookup.current = undefined;
               });
           }
+          return partial ? 'partial' : 'done';
         }
+        return 'cancelled';
       } catch (error) {
         if (current())
           update(source, {
@@ -182,11 +200,32 @@ export function SyncProvider({ children }: { children: ReactNode }) {
                 ? error.message
                 : '同步失败，已保留本机交易',
           });
+        return current() ? 'error' : 'cancelled';
       } finally {
         if (current()) delete tasks.current[source];
       }
     },
     [readLatest, applySync, lookup, update],
+  );
+
+  const refresh = useCallback<SyncContext['refresh']>(
+    async (source) => {
+      if (navigator.onLine === false) return '当前离线，联网后可同步';
+      const selected = source === 'all' ? exchanges : [source];
+      const results = await Promise.all(
+        selected.map((exchange) => run(exchange, undefined, true)),
+      );
+      if (results.every((result) => result === 'missing'))
+        return '请先在设置中连接交易所';
+      if (results.some((result) => result === 'error' || result === 'partial'))
+        return results.includes('done') || results.includes('partial')
+          ? '部分交易未能更新，可查看同步详情'
+          : '同步失败，可查看同步详情';
+      if (results.includes('done')) return '交易已刷新';
+      if (results.includes('busy')) return '正在同步交易';
+      return '已取消同步';
+    },
+    [run],
   );
 
   const credentialsChanged = useCallback(
@@ -228,7 +267,14 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   }, [run]);
   return (
     <Context.Provider
-      value={{ orderTimes, status, start: run, cancel, credentialsChanged }}
+      value={{
+        orderTimes,
+        status,
+        start: run,
+        refresh,
+        cancel,
+        credentialsChanged,
+      }}
     >
       {children}
     </Context.Provider>

@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { Tabs } from '@/components/JournalUI';
 import { useJournal } from '@/lib/JournalProvider';
 import { useTradeSourceView } from '@/lib/tradeSource';
-import { sources, tone, money, closed } from '@/lib/journal';
+import { sources, tone, money, hasTradeProfit } from '@/lib/journal';
 import { fetchBitgetCfdFundDetail, fetchBitgetCfdInstruments } from '@/api';
 import {
   specs,
@@ -135,7 +135,7 @@ export default function PositionSizingPage() {
     () =>
       rows.filter(
         (t) =>
-          closed(t) &&
+          hasTradeProfit(t) &&
           t.symbol
             ?.toUpperCase()
             .replace(/[-_/]/g, '')

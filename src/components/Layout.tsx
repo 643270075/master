@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useSync, isSyncing } from '@/lib/SyncProvider';
 import { Source } from './JournalUI';
+import { PullToSync } from './PullToSync';
 
 const tabs = [
   { path: '/', label: '看板', Icon: LayoutDashboard },
@@ -134,6 +135,7 @@ export default function Layout() {
         </div>
       </header>
       <main key={path}>
+        {(path === '/' || path === '/trades') && <PullToSync />}
         <Outlet />
       </main>
       {main && (

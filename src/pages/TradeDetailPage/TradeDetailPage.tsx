@@ -4,7 +4,8 @@ import { toast } from 'sonner';
 import { useJournal } from '@/lib/JournalProvider';
 import {
   closed,
-  displayableProfit,
+  hasTradeProfit,
+  hasBitgetCloseFill,
   inferredEntry,
   bitgetOrderId,
   local,
@@ -22,7 +23,7 @@ import { Missing, TradeTimeDetails } from '@/components/JournalUI';
 export default function TradeDetailPage() {
   const { id } = useParams(),
     nav = useNavigate();
-  const { all, busy, commit } = useJournal();
+  const { all, busy, deleteTrades } = useJournal();
   const t = all.find((t) => t.id === id);
   if (!t) return <Missing />;
   const edit = '/trades/' + encodeURIComponent(id) + '/edit';
@@ -31,20 +32,18 @@ export default function TradeDetailPage() {
   const ledger = t.bitget?.settlement;
   const statement = t.bitget?.statement;
   const inferred = inferredEntry(t);
-  const showProfit = !done || displayableProfit(t);
+  const showProfit = hasTradeProfit(t);
   async function remove() {
     if (
       !window.confirm(
         '删除 ' +
           t.symbol +
           ' 的这笔交易及其复盘？此操作无法撤销。' +
-          (manual
-            ? ''
-            : '下次自动同步可能重新导入交易，已删除的复盘无法恢复。'),
+          (manual ? '' : '之后同步时会跳过这笔交易。'),
       )
     )
       return;
-    if (await commit(all.filter((x) => x.id !== id))) {
+    if (await deleteTrades([t])) {
       toast.success('已删除交易');
       nav('/trades', { replace: true });
     }
@@ -69,17 +68,15 @@ export default function TradeDetailPage() {
               )}
             </div>
           ) : (
-            <div className="amount muted" aria-label="暂无盈亏金额">
-              —
-            </div>
+            <strong className="muted">暂无盈亏金额</strong>
           )
         ) : (
           <strong className="holding">尚未平仓</strong>
         )}
-        {done && showProfit && t.source === 'bitget' && (
+        {done && t.source === 'bitget' && (
           <small>
             {inferred
-              ? '估算盈亏 · 同时有多笔持仓，尚无法唯一确定开仓单。这笔盈亏未计入统计。'
+              ? '同向仓位按先开先平匹配。'
               : statement
                 ? '已按 Bitget 已完成订单核对'
                 : ledger
@@ -111,15 +108,15 @@ export default function TradeDetailPage() {
           )}
         </div>
       </section>
-      {showProfit && !inferred && <TradeChart key={t.id} t={t} />}
+      <TradeChart key={t.id} t={t} />
       <section className="panel">
         <h2>成交明细</h2>
         {[
+          ['入场价格', t.entryPrice > 0 ? number(t.entryPrice) : ''],
           [
-            inferred ? '参考入场价' : '入场价格',
-            t.entryPrice > 0 ? number(t.entryPrice) : '',
+            inferred && !hasBitgetCloseFill(t) ? '平仓委托价' : '平仓价格',
+            done ? number(t.exitPrice) : '',
           ],
-          ['平仓价格', done ? number(t.exitPrice) : ''],
           ['数量', number(t.quantity)],
           ...(manual
             ? [
@@ -135,20 +132,14 @@ export default function TradeDetailPage() {
         ))}
         <TradeTimeDetails t={t} />
       </section>
-      {done && showProfit && t.source === 'bitget' && (
+      {done && (showProfit || ledger) && t.source === 'bitget' && (
         <section className="panel">
           <h2>Bitget 盈亏核对</h2>
           {(['entry', 'exit'] as const).map(
             (side) =>
               bitgetOrderId(t, side) && (
                 <div className="stat" key={side}>
-                  <small>
-                    {side === 'entry'
-                      ? inferred
-                        ? '推测开仓单号'
-                        : '开仓单号'
-                      : '平仓单号'}
-                  </small>
+                  <small>{side === 'entry' ? '开仓单号' : '平仓单号'}</small>
                   <b>{bitgetOrderId(t, side)}</b>
                 </div>
               ),
@@ -171,10 +162,7 @@ export default function TradeDetailPage() {
                   ['已结盈亏（未扣费）', ledger.gross],
                   ['掉期费', ledger.swap],
                   ['手续费影响', t.fees != null ? -t.fees : undefined],
-                  [
-                    '开仓余额变化（分摊）',
-                    ledger.entryMatched ? ledger.entryChange : undefined,
-                  ],
+                  ['开仓余额变化（分摊）', ledger.entryChange],
                   ['平仓余额变化', ledger.closingChange],
                 ] as const)
               : ([
@@ -188,15 +176,13 @@ export default function TradeDetailPage() {
             </div>
           ))}
           <small>
-            {inferred
-              ? '优先采用平仓流水，缺少对应仓位时按开仓顺序估算。实际盈亏可能不同。'
-              : statement
-                ? '已从核对表导入，净盈亏已包含手续费和掉期。'
-                : ledger
-                  ? ledger.entryMatched
-                    ? '计入匹配到的开仓与平仓余额变化。'
-                    : '已计入平仓和能匹配的开仓余额变化，部分开仓费用未确认。'
-                  : '按成交均价或委托价、合约乘数和费率估算，可能与实际成交、汇率或隔夜费用有差异。'}
+            {statement
+              ? '已从核对表导入，净盈亏已包含手续费和掉期。'
+              : ledger
+                ? ledger.entryMatched
+                  ? '计入匹配到的开仓与平仓余额变化。'
+                  : '已计入平仓和能匹配的开仓余额变化，部分开仓费用未确认。'
+                : '按成交均价或委托价、合约乘数和费率估算，可能与实际成交、汇率或隔夜费用有差异。'}
           </small>
         </section>
       )}
