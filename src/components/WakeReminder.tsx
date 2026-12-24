@@ -7,10 +7,10 @@ import './wake-notes.css';
 export default function WakeReminder() {
   const { notes, reminder, shuffle } = useWakeNotes();
   return (
-    <section className="panel wakeReminder" aria-label="开屏提醒">
+    <section className="panel wakeReminder" aria-label="醒记摘录">
       <div className="wakeReminderBar">
         <span>
-          <BookOpen aria-hidden="true" /> 开屏提醒
+          <BookOpen aria-hidden="true" /> 醒记摘录
         </span>
         <div>
           {notes?.filter((note) => note.showOnOpen).length > 1 && (

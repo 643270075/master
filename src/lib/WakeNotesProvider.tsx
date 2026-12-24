@@ -20,6 +20,7 @@ type WakeNotesState = {
   notes: WakeNote[] | null;
   loadFailed: boolean;
   retry: () => void;
+  launchNote: WakeNote | null | undefined;
   reminder?: WakeNote;
   shuffle: () => void;
   save: (draft: WakeNoteDraft, id?: string) => Promise<string>;
@@ -32,6 +33,7 @@ export function WakeNotesProvider({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState<WakeNote[]>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [launchNote, setLaunchNote] = useState<WakeNote | null>();
   const [reminderId, setReminderId] = useState<string>();
   const writing = useRef(false);
 
@@ -49,11 +51,18 @@ export function WakeNotesProvider({ children }: { children: ReactNode }) {
       .then(([raw, previous]) => {
         if (!active) return;
         const loaded = parseWakeNotes(raw);
+        const picked = pickWakeReminder(loaded, previous);
         setNotes(loaded);
-        show(pickWakeReminder(loaded, previous));
+        setLaunchNote((first) =>
+          first === undefined ? (picked ?? null) : first,
+        );
+        show(picked);
       })
       .catch(() => {
-        if (active) setLoadFailed(true);
+        if (active) {
+          setLoadFailed(true);
+          setLaunchNote((first) => (first === undefined ? null : first));
+        }
       });
     return () => {
       active = false;
@@ -79,6 +88,7 @@ export function WakeNotesProvider({ children }: { children: ReactNode }) {
       value={{
         notes,
         loadFailed,
+        launchNote,
         retry: () => {
           setLoadFailed(false);
           setAttempt((value) => value + 1);

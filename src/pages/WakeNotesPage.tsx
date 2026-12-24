@@ -118,7 +118,7 @@ function NoteEditor({
           onChange={(e) => field('showOnOpen', e.target.checked)}
         />
         <span>
-          加入开屏提醒<small>打开 App 时，这条笔记可以出现在看板。</small>
+          加入开屏提醒<small>启动 App 时，这条笔记有机会显示在开屏页。</small>
         </span>
       </label>
       <div className="wakeActions">

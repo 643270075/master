@@ -9,6 +9,7 @@ import { JournalProvider } from './lib/JournalProvider';
 import { WakeNotesProvider } from './lib/WakeNotesProvider';
 import { TradeSourceProvider } from './lib/tradeSource';
 import Layout from './components/Layout';
+import WakeSplash from './components/WakeSplash';
 import NotFound from './pages/NotFound/NotFound';
 import DashboardPage from './pages/DashboardPage/DashboardPage';
 import TradesPage from './pages/TradesPage/TradesPage';
@@ -25,6 +26,7 @@ const RoutesComponent = () => {
       <JournalProvider>
         <SyncProvider>
           <WakeNotesProvider>
+            <WakeSplash />
             <Routes>
               <Route element={<Layout />}>
                 <Route path="/wake-notes" element={<WakeNotesPage />} />

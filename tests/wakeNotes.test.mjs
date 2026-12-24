@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   findWakeNotes,
+  layoutWakeSplashText,
   parseWakeNotes,
   pickWakeReminder,
 } from '../src/lib/wakeNotes.ts';
@@ -25,6 +26,30 @@ const summary = {
   updatedAt: '2026-12-02T00:00:00.000Z',
 };
 const hidden = { ...summary, id: 'hidden', showOnOpen: false };
+
+test('开屏根据句子和段落长度排版，在停顿处拆行并保留原文', () => {
+  assert.deepEqual(layoutWakeSplashText('耐心等待。'), { style: 'headline' });
+  const split = '先看清，再行动。';
+  assert.deepEqual(layoutWakeSplashText(split), { style: 'split', splitAt: 4 });
+  assert.deepEqual(layoutWakeSplashText('Slow down. Wait for it.'), {
+    style: 'split',
+    splitAt: 10,
+  });
+  assert.deepEqual(layoutWakeSplashText('先看清。\n再行动。'), {
+    style: 'split',
+    splitAt: 5,
+  });
+  assert.deepEqual(
+    layoutWakeSplashText('进场之前先确认自己能否接受离场条件。'),
+    { style: 'verse' },
+  );
+  assert.deepEqual(layoutWakeSplashText('第一句。\n第二句。\n第三句。'), {
+    style: 'paragraph',
+  });
+  assert.deepEqual(layoutWakeSplashText('先看清，'.repeat(1250)), {
+    style: 'paragraph',
+  });
+});
 
 test('开屏只选已开启提醒的笔记，有其他候选时避免重复', () => {
   assert.equal(
