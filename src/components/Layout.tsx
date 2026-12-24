@@ -31,7 +31,8 @@ const tabs = [
   { path: '/analysis', label: '分析', Icon: ChartNoAxesCombined },
 ];
 const titles = {
-  '/': '交易复盘',
+  '/': '时醒',
+  '/wake-notes': '醒记',
   '/trades': '交易记录',
   '/trades/new': '记一笔',
   '/replay': '回放训练',
@@ -64,7 +65,7 @@ export default function Layout() {
       : '交易详情');
   const lastPath = useRef(path);
   useLayoutEffect(() => {
-    document.title = title;
+    document.title = path === '/' ? title : `${title} · 时醒`;
     if (action !== 'REPLACE' || lastPath.current !== path)
       window.scrollTo(0, action === 'POP' ? positions.get(key) || 0 : 0);
     lastPath.current = path;

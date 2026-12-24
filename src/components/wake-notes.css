@@ -1,0 +1,167 @@
+.wakeReminder.panel {
+  padding-block: 4px 13px;
+  border-inline-start: 3px solid var(--primary);
+}
+.wakeReminderBar,
+.wakeReminderBar > *,
+.wakeLibraryTitle,
+.wakeMeta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.wakeReminderBar,
+.wakeLibraryTitle {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.wakeReminderBar > span {
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 650;
+}
+.wakeReminderBar svg {
+  width: 16px;
+  height: 16px;
+}
+.wakeReminderText {
+  display: block;
+  padding: 4px 0 2px;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+a.wakeReminderText {
+  min-height: 44px;
+}
+.wakeReminderText p,
+.wakeList :is(h3, p) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+}
+.wakeReminderText p {
+  -webkit-line-clamp: 3;
+}
+.wakeList h3 {
+  -webkit-line-clamp: 2;
+}
+.wakeList p {
+  -webkit-line-clamp: 2;
+}
+.wakeReminderText small {
+  display: block;
+  margin-top: 4px;
+}
+.wakeLibraryTitle h2 {
+  margin-bottom: 4px;
+}
+.wakeLibraryTitle .primaryBtn {
+  flex: none;
+}
+.wakeFilters,
+.wakeActions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.wakeActions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.wakeFilters button {
+  font-size: 13px;
+  padding-inline: 4px;
+}
+.wakeFilters button[aria-pressed='true'],
+.wakeMeta span {
+  background: var(--accent);
+  color: var(--primary);
+}
+.wakeList.panel {
+  padding-block: 0;
+}
+.wakeList li + li {
+  border-top: var(--hair);
+}
+.wakeList a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18px;
+  gap: 8px;
+  align-items: center;
+  padding-block: 14px;
+  overflow-wrap: anywhere;
+}
+.wakeList h3 {
+  font-weight: 650;
+  line-height: 1.45;
+}
+.wakeList p {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+}
+.wakeList > li svg {
+  width: 18px;
+  color: var(--muted-foreground);
+}
+.wakeList .wakeMeta {
+  margin-top: 8px;
+}
+.wakeMeta {
+  flex-wrap: wrap;
+}
+.wakeMeta span {
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: var(--corner);
+}
+.wakeAuthor {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wakeDetail {
+  overflow-wrap: anywhere;
+}
+.wakeDetail p {
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+.wakeDelete {
+  color: var(--destructive);
+}
+.journal main label.wakeToggle {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  min-height: 48px;
+}
+.journal main .wakeToggle input[type='checkbox'] {
+  width: 20px;
+  min-height: 0;
+  height: 20px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--primary);
+}
+.wakeToggle small {
+  display: block;
+}
+.wakeEmpty {
+  text-align: center;
+  padding-block: 28px;
+}
+.wakeEmpty svg {
+  width: 23px;
+  margin: 0 auto 9px;
+  color: var(--primary);
+}
+.wakeEmpty h3 {
+  font-weight: 650;
+  margin-bottom: 4px;
+}
+.wakeEmpty p {
+  color: var(--muted-foreground);
+}

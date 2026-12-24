@@ -3,6 +3,8 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { format } from 'date-fns';
 import { getStoredValue, removeStoredValue, setStoredValue } from './storage';
+import { loadTradeRecords } from './tradeStore';
+import { parseWakeNotes, WAKE_NOTES_KEY } from './wakeNotes';
 
 export const BACKUP_APP_ID = 'trade-journal-mobile';
 export const BACKUP_VERSION = 1;
@@ -17,7 +19,7 @@ const SIZING_KEYS = [
   '__position_sizing_prefs_v1',
   '__position_sizing_prefs_v1.spec',
 ];
-const STORED_KEYS = [RECORDS_KEY, ORDER_TIMES_KEY, DIARY_KEY, REPLAY_KEY, ...SIZING_KEYS];
+const STORED_KEYS = [RECORDS_KEY, ORDER_TIMES_KEY, DIARY_KEY, REPLAY_KEY, WAKE_NOTES_KEY, ...SIZING_KEYS];
 const LOCAL_KEYS = ['trade_source_view_v1'];
 const ALLOWED_KEYS = new Set([...STORED_KEYS, ...LOCAL_KEYS]);
 
@@ -32,6 +34,7 @@ export interface IBackupStats {
   records: number;
   diaryDays: number;
   replayDays: number;
+  wakeNotes: number | null;
   hasOrderTimes: boolean;
   exportedAt: string;
 }
@@ -60,6 +63,7 @@ export const countBackupStats = (backup: IBackupFile): IBackupStats => {
     records,
     diaryDays: diary && typeof diary === 'object' && !Array.isArray(diary) ? Object.keys(diary).length : 0,
     replayDays: replay && typeof replay === 'object' && !Array.isArray(replay) ? Object.keys(replay).length : 0,
+    wakeNotes: WAKE_NOTES_KEY in backup.entries ? parseWakeNotes(backup.entries[WAKE_NOTES_KEY]).length : null,
     hasOrderTimes: Boolean(backup.entries[ORDER_TIMES_KEY]),
     exportedAt: backup.exportedAt,
   };
@@ -71,6 +75,11 @@ export const buildBackup = async (): Promise<IBackupFile> => {
     try {
       const value = await getStoredValue(key);
       if (typeof value === 'string') entries[key] = value;
+      else if (key === WAKE_NOTES_KEY) entries[key] = '[]';
+      else if (key === RECORDS_KEY) {
+        const { items } = await loadTradeRecords();
+        entries[key] = JSON.stringify(items);
+      }
     } catch {
       // 读取失败的键不写入备份，不影响其他数据
     }
@@ -134,6 +143,13 @@ export const parseBackupJson = (raw: string): IBackupFile => {
       }
     }
   }
+  if (WAKE_NOTES_KEY in entries) {
+    try {
+      parseWakeNotes(entries[WAKE_NOTES_KEY]);
+    } catch {
+      throw new Error('备份文件中的醒记格式无效');
+    }
+  }
   return {
     app: BACKUP_APP_ID,
     version: typeof maybe.version === 'number' ? maybe.version : 1,
@@ -147,7 +163,7 @@ export const applyBackup = async (backup: IBackupFile): Promise<void> => {
     const value = backup.entries[key];
     if (typeof value === 'string') {
       await setStoredValue(key, value);
-    } else {
+    } else if (key !== WAKE_NOTES_KEY) {
       try {
         await removeStoredValue(key);
       } catch {
@@ -188,7 +204,7 @@ export const exportBackupFile = async (): Promise<{
       encoding: Encoding.UTF8,
     });
     await Share.share({
-      title: '交易复盘数据备份',
+      title: '时醒数据备份',
       dialogTitle: '保存或发送备份文件',
       files: [file.uri],
     });

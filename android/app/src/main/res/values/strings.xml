@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">交易复盘</string>
-    <string name="title_activity_main">交易复盘</string>
+    <string name="app_name">时醒</string>
+    <string name="title_activity_main">时醒</string>
     <string name="package_name">com.tradejournal.mobile</string>
     <string name="custom_url_scheme">com.tradejournal.mobile</string>
 </resources>

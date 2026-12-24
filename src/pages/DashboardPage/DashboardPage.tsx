@@ -1,4 +1,5 @@
 import { Curve } from '@/components/Curve';
+import WakeReminder from '@/components/WakeReminder';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ChevronRight,
@@ -226,6 +227,7 @@ export default function DashboardPage() {
   }
   return (
     <>
+      <WakeReminder />
       {!all.length ? (
         <Welcome />
       ) : !rows.length ? (

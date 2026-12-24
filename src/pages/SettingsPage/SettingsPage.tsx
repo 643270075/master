@@ -247,6 +247,7 @@ const SettingsPage: React.FC = () => {
         `${stats.records} 笔交易`,
         stats.diaryDays > 0 ? `${stats.diaryDays} 天每日日记` : '',
         stats.replayDays > 0 ? `${stats.replayDays} 天回放训练` : '',
+        stats.wakeNotes > 0 ? `${stats.wakeNotes} 条醒记` : '',
       ].filter(Boolean);
       toast.success(`备份已生成（${parts.join('、')}）`);
     } catch (error) {
@@ -271,6 +272,7 @@ const SettingsPage: React.FC = () => {
       const days = [
         stats.diaryDays > 0 ? `${stats.diaryDays} 天每日日记` : '',
         stats.replayDays > 0 ? `${stats.replayDays} 天回放训练` : '',
+        stats.wakeNotes === null ? '' : `${stats.wakeNotes} 条醒记`,
       ].filter(Boolean);
       const exportedText = stats.exportedAt
         ? new Date(stats.exportedAt).toLocaleString('zh-CN')
@@ -278,7 +280,7 @@ const SettingsPage: React.FC = () => {
       if (
         !window.confirm(
           `将用备份覆盖本机当前数据：${stats.records} 笔交易${days.length ? `、${days.join('、')}` : ''}。\n` +
-            `备份时间：${exportedText}\nAPI 凭证不会被覆盖。是否继续导入？`,
+            `备份时间：${exportedText}\nAPI 凭证不会被覆盖。${stats.wakeNotes === null ? '此备份没有醒记，本机醒记将保留。' : ''}是否继续导入？`,
         )
       ) {
         return;
@@ -426,7 +428,7 @@ const SettingsPage: React.FC = () => {
           <small>共 {all.length} 笔</small>
         </div>
         <p className="hint">
-          交易、日记与回放训练分别保存在本机。卸载、清除应用数据可能永久丢失记录。与电脑版各自独立。
+          交易、日记、回放训练与醒记分别保存在本机。卸载、清除应用数据可能永久丢失记录。与电脑版各自独立。
         </p>
         <div className="backupActions">
           <button
@@ -454,7 +456,7 @@ const SettingsPage: React.FC = () => {
           />
         </div>
         <p className="hint">
-          备份包含交易记录、单笔复盘、每日日记、回放训练、仓位测算偏好和订单时间缓存；不包含
+          备份包含交易记录、单笔复盘、每日日记、回放训练、醒记、仓位测算偏好和订单时间缓存；不包含
           API 凭证（换机或重装后需重新填写凭证）。固定签名版本之后可直接覆盖安装升级，数据自动保留。
         </p>
         <details>
