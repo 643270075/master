@@ -1,0 +1,96 @@
+.volQuote {
+  display: grid;
+  gap: 5px;
+}
+.volQuote .sizeNumber {
+  padding: 2px 0 4px;
+}
+.volatility .sizeNumber {
+  padding-bottom: 3px;
+}
+.volatility .volGain {
+  border-top: var(--hair);
+  padding-top: 9px;
+}
+.volFields .pair {
+  align-items: end;
+}
+.volWarning,
+.volComparison {
+  padding: 9px 11px;
+  border-radius: var(--corner);
+  font-size: 14px;
+}
+.volWarning {
+  background: var(--amber-surface);
+  color: var(--amber-ink);
+}
+.volComparison {
+  background: var(--accent);
+}
+.marketAlertPanel .line {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.marketAlertPanel h2 {
+  font-size: 16px;
+}
+.marketAlertConditions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--corner);
+  background: var(--accent);
+  color: var(--sub);
+  font-size: 13px;
+}
+.marketAlertConditions b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.marketAlertPanel .marketAlertStop {
+  background: var(--card);
+  color: var(--ink);
+  border: var(--hair);
+}
+.marketAlertState {
+  background: var(--accent);
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+.marketAlertState[data-on="true"] {
+  color: var(--primary);
+}
+.marketAlertFields {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.marketAlertInput {
+  position: relative;
+  display: block;
+}
+.marketAlertInput input {
+  width: 100%;
+  padding-inline-end: 34px;
+}
+.marketAlertInput > span {
+  position: absolute;
+  inset-inline-end: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.marketAlertPresets {
+  display: flex;
+  gap: 8px;
+}
+.marketAlertPresets [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--primary);
+}

@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import { getStoredValue, removeStoredValue, setStoredValue } from './storage';
 import { loadTradeRecords } from './tradeStore';
 import { parseWakeNotes, WAKE_NOTES_KEY } from './wakeNotes';
+import { VOLATILITY_PLAN_KEY } from './volatility';
 
 export const BACKUP_APP_ID = 'trade-journal-mobile';
 export const BACKUP_VERSION = 1;
@@ -20,7 +21,7 @@ const SIZING_KEYS = [
   '__position_sizing_prefs_v1.spec',
 ];
 const STORED_KEYS = [RECORDS_KEY, ORDER_TIMES_KEY, DIARY_KEY, REPLAY_KEY, WAKE_NOTES_KEY, ...SIZING_KEYS];
-const LOCAL_KEYS = ['trade_source_view_v1'];
+const LOCAL_KEYS = ['trade_source_view_v1', VOLATILITY_PLAN_KEY];
 const ALLOWED_KEYS = new Set([...STORED_KEYS, ...LOCAL_KEYS]);
 
 export interface IBackupFile {
@@ -175,7 +176,7 @@ export const applyBackup = async (backup: IBackupFile): Promise<void> => {
     try {
       const value = backup.entries[key];
       if (typeof value === 'string') localStorage.setItem(key, value);
-      else localStorage.removeItem(key);
+      else if (key !== VOLATILITY_PLAN_KEY) localStorage.removeItem(key);
     } catch {
       // ignore
     }

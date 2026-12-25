@@ -11,6 +11,7 @@ import {
   RefreshCw,
   CalendarDays,
   ChartNoAxesCombined,
+  Activity,
 } from 'lucide-react';
 import {
   addMonths,
@@ -263,6 +264,10 @@ export default function DashboardPage() {
             )}
             <Metrics s={s} />
           </section>
+          <Link to="/volatility" className="secondaryBtn">
+            <Activity aria-hidden="true" /> NAS100 行情与仓位
+            <ChevronRight aria-hidden="true" />
+          </Link>
           {all.length > 0 && (
             <div className="pair shortcuts">
               <Link className="positionsShortcut" to="/trades?status=open">

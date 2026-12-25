@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  Activity,
   Copy,
   SlidersHorizontal,
   Calculator,
@@ -286,6 +288,10 @@ export default function PositionSizingPage() {
   };
   return (
     <div className="stack editor sizing">
+      <Link to="/volatility" className="secondaryBtn">
+        <Activity aria-hidden="true" /> NAS100 行情与仓位
+        <ChevronRight aria-hidden="true" />
+      </Link>
       <Tabs
         label="计算类型"
         items={['单笔仓位', '多笔模拟']}

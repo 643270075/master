@@ -1,5 +1,6 @@
 package com.tradejournal.mobile;
 
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
@@ -14,6 +15,25 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private boolean openMarketAlert;
+
+    boolean consumeMarketAlertOpen() {
+        boolean pending = openMarketAlert;
+        openMarketAlert = false;
+        return pending;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null && MarketAlertService.OPEN.equals(intent.getAction())) {
+            openMarketAlert = true;
+            if (getBridge() != null) {
+                getBridge().triggerWindowJSEvent("market-alert-open");
+            }
+        }
+    }
+
     @Override
     public void onResume() {
         super.onResume();
@@ -25,6 +45,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(BitgetLedgerPlugin.class);
+        registerPlugin(MarketAlertPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Android 15 (targetSdk 35) 默认启用 edge-to-edge，内容会延伸到状态栏下面。

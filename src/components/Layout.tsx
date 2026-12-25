@@ -39,6 +39,7 @@ const titles = {
   '/review': '复盘日记',
   '/analysis': '表现分析',
   '/position-sizing': '仓位计算',
+  '/volatility': '行情提醒',
   '/settings': '设置',
   '/sync': '同步交易',
 };
