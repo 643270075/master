@@ -52,10 +52,17 @@ final class MarketAlertQuotes {
         }
     }
 
+    static final class QuoteError extends IOException {
+        final String code;
+        QuoteError(String code) {
+            this.code = code;
+        }
+    }
+
     static List<MarketMomentum.Bar> read(Credentials creds, long end) throws Exception {
         long start = end - MarketMomentum.WINDOW * MarketMomentum.MINUTE;
         String query = "?symbol=NAS100&side=buy&interval=1m&startTime="
-            + (start - 1) + "&endTime=" + (end - 1) + "&limit=100";
+            + (start - 1) + "&endTime=" + end + "&limit=100";
         String timestamp = Long.toString(System.currentTimeMillis());
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(creds.secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
@@ -74,7 +81,8 @@ final class MarketAlertQuotes {
             connection.setRequestProperty("ACCESS-TIMESTAMP", timestamp);
             connection.setRequestProperty("ACCESS-PASSPHRASE", creds.passphrase);
             if (creds.demo) connection.setRequestProperty("paptrading", "1");
-            if (connection.getResponseCode() != 200) throw new IOException("HTTP error");
+            int http = connection.getResponseCode();
+            if (http != 200) throw new QuoteError("HTTP " + http);
             StringBuilder json = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8)
@@ -89,7 +97,8 @@ final class MarketAlertQuotes {
                 }
             }
             JSONObject response = new JSONObject(json.toString());
-            if (!"00000".equals(response.optString("code"))) throw new IOException("Bitget API error");
+            String code = response.optString("code");
+            if (!"00000".equals(code)) throw new QuoteError(code.matches("[0-9]{4,8}") ? "Bitget " + code : "Bitget");
             JSONArray payload = response.getJSONArray("data");
             List<MarketMomentum.Bar> bars = new ArrayList<>();
             for (int i = 0; i < payload.length(); i++) {

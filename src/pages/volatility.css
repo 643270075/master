@@ -86,11 +86,31 @@
   transform: translateY(-50%);
   pointer-events: none;
 }
-.marketAlertPresets {
-  display: flex;
-  gap: 8px;
+.marketAlertConditions > :is(small, strong) {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
 }
-.marketAlertPresets [aria-pressed="true"] {
+.marketAlertConditions strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+.marketAlertPanel .sizePresets button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.marketAlertPanel .sizePresets svg {
+  width: 16px;
+  height: 16px;
+}
+.marketMail {
+  padding: 10px;
   background: var(--accent);
-  color: var(--primary);
+  border-radius: var(--corner);
+}
+.marketMailActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

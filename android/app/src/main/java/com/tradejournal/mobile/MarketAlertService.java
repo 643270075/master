@@ -18,6 +18,10 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 
 import java.text.DecimalFormat;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import javax.mail.AuthenticationFailedException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -37,6 +41,11 @@ public final class MarketAlertService extends Service {
     volatile String phase = "waiting";
     volatile long lastBarEnd;
     volatile long endsAt;
+    volatile long lastCheck;
+    volatile double livePoints;
+    volatile int liveStreak;
+    volatile String quoteError = "";
+    volatile boolean suppressed;
 
     private volatile boolean running;
     private ScheduledExecutorService executor;
@@ -44,6 +53,8 @@ public final class MarketAlertService extends Service {
     private long deadline;
     private int points;
     private int streak;
+    private int minutes;
+    private boolean email;
     private MarketMomentum.Gate gate;
 
     static SharedPreferences prefs(Context context) {
@@ -55,7 +66,7 @@ public final class MarketAlertService extends Service {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         NotificationChannel monitor = new NotificationChannel(MONITOR, "行情监控状态", NotificationManager.IMPORTANCE_LOW);
         NotificationChannel signal = new NotificationChannel(SIGNAL, "NAS100 行情提醒", NotificationManager.IMPORTANCE_HIGH);
-        signal.setDescription("满足设定的 1 分钟阳线和 15 分钟涨幅条件时发送提醒");
+        signal.setDescription("满足设定的连续阳线和滚动涨幅条件时发送提醒");
         manager.createNotificationChannel(monitor);
         manager.createNotificationChannel(signal);
     }
@@ -78,6 +89,8 @@ public final class MarketAlertService extends Service {
         if (running) return START_NOT_STICKY;
         points = intent.getIntExtra("points", MarketMomentum.DEFAULT_POINTS);
         streak = intent.getIntExtra("streak", MarketMomentum.DEFAULT_STREAK);
+        minutes = intent.getIntExtra("minutes", MarketMomentum.DEFAULT_MINUTES);
+        email = intent.getBooleanExtra("email", false);
         createChannels(this);
         try {
             Notification notice = monitorNotice();
@@ -90,13 +103,17 @@ public final class MarketAlertService extends Service {
             finish("system");
             return START_NOT_STICKY;
         }
-        if (!MarketMomentum.validSettings(points, streak) || !notificationsEnabled(this)) {
-            finish("notifications");
+        if (!MarketMomentum.validSettings(points, streak, minutes) || (!email && !notificationsEnabled(this))) {
+            finish(email ? "settings" : "notifications");
             return START_NOT_STICKY;
         }
         SharedPreferences prefs = prefs(this);
-        prefs.edit().putInt("points", points).putInt("streak", streak).apply();
-        gate = new MarketMomentum.Gate(prefs.getLong("lastSignal", 0));
+        boolean sameRule = prefs.getInt("minutes", -1) == minutes && prefs.getInt("points", -1) == points
+            && prefs.getInt("streak", -1) == streak && prefs.getBoolean("email", false) == email;
+        long lastDelivery = sameRule ? prefs.getLong("lastDelivery", 0) : 0;
+        prefs.edit().putInt("points", points).putInt("streak", streak).putInt("minutes", minutes)
+            .putBoolean("email", email).putLong("lastDelivery", lastDelivery).apply();
+        gate = new MarketMomentum.Gate(lastDelivery, minutes);
         deadline = SystemClock.elapsedRealtime() + SESSION_MS;
         endsAt = System.currentTimeMillis() + SESSION_MS;
         stoppedReason = "";
@@ -126,7 +143,7 @@ public final class MarketAlertService extends Service {
             expireFromWorker("timeout");
             return;
         }
-        if (!notificationsEnabled(this)) {
+        if (!email && !notificationsEnabled(this)) {
             expireFromWorker("notifications");
             return;
         }
@@ -143,26 +160,35 @@ public final class MarketAlertService extends Service {
         }
         boolean complete = false;
         try {
-            MarketMomentum.Reading reading = MarketMomentum.read(MarketAlertQuotes.read(creds, end), end);
+            MarketMomentum.Reading reading = MarketMomentum.read(MarketAlertQuotes.read(creds, end), end, minutes);
             long checkedAt = System.currentTimeMillis();
+            quoteError = "";
+            lastCheck = checkedAt;
             if (reading != null && checkedAt >= end && checkedAt < end + MarketMomentum.MINUTE) {
                 complete = true;
                 phase = "watching";
+                livePoints = reading.points;
+                liveStreak = reading.streak;
                 lastBarEnd = reading.end;
-                if (running && SystemClock.elapsedRealtime() < deadline && gate.shouldNotify(reading, points, streak)) {
-                    new android.os.Handler(getMainLooper()).post(() -> {
-                        if (running && SystemClock.elapsedRealtime() < deadline
-                            && System.currentTimeMillis() < reading.end + MarketMomentum.MINUTE) notifySignal(reading);
-                    });
+                boolean notify = gate.shouldNotify(reading, points, streak);
+                suppressed = !notify && reading.points >= points && reading.streak >= streak;
+                if (running && SystemClock.elapsedRealtime() < deadline && notify) {
+                    deliver(reading);
                 }
             } else {
                 phase = "waiting";
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            lastCheck = System.currentTimeMillis();
+            quoteError = e instanceof MarketAlertQuotes.QuoteError ? ((MarketAlertQuotes.QuoteError) e).code
+                : e instanceof org.json.JSONException ? "数据格式异常" : "网络异常";
             phase = "network";
         }
         now = System.currentTimeMillis();
-        long next = !complete && now < end + 23_000L ? end + 23_000L : end + MarketMomentum.MINUTE + 6_000L;
+        long next = end + MarketMomentum.MINUTE + 6_000L;
+        if (!complete && now < end + 45_000L) {
+            next = end + (now < end + 23_000L ? 23_000L : 45_000L);
+        }
         long remaining = Math.max(0, deadline - SystemClock.elapsedRealtime());
         schedule(Math.min(remaining, Math.max(0, next - now)));
     }
@@ -178,15 +204,50 @@ public final class MarketAlertService extends Service {
         PendingIntent stopIntent = PendingIntent.getService(this, 2, stop, PendingIntent.FLAG_IMMUTABLE);
         return new NotificationCompat.Builder(this, MONITOR)
             .setSmallIcon(R.drawable.ic_market_alert).setContentTitle("NAS100 行情监控")
-            .setContentText("连续 " + streak + " 根阳线 · 15 分钟上涨 " + points + " 点")
+            .setContentText((email ? "邮件" : "手机") + " · " + streak + " 连阳 · " + minutes + " 分钟上涨 " + points + " 点")
             .setPriority(NotificationCompat.PRIORITY_LOW).setSilent(true).setOngoing(true)
             .setContentIntent(openIntent()).addAction(0, "停止监控", stopIntent).build();
     }
 
-    private void notifySignal(MarketMomentum.Reading reading) {
-        if (!notificationsEnabled(this)) return;
-        String detail = "近 15 分钟上涨 " + new DecimalFormat("0.##").format(reading.points)
+    private void deliver(MarketMomentum.Reading reading) {
+        String detail = "近 " + minutes + " 分钟上涨 " + new DecimalFormat("0.##").format(reading.points)
             + " 点 · 连续 " + reading.streak + " 根 1 分钟阳线";
+        SharedPreferences state = prefs(this);
+        state.edit().putLong("attempt", reading.end).putString("delivery", "sending").apply();
+        String outcome = "phone";
+        boolean accepted;
+        if (email) {
+            String time = new SimpleDateFormat("MM-dd HH:mm z", Locale.CHINA).format(new Date(reading.end));
+            try {
+                AlertMailbox mailbox = MarketAlertMail.load(this);
+                if (!running || SystemClock.elapsedRealtime() >= deadline) return;
+                mailbox.send("NAS100 快速上涨 · " + detail,
+                    "Bitget NAS100 · " + time + " 收盘\n" + detail + "\n\n请打开行情查看走势。");
+                outcome = "email";
+                accepted = true;
+            } catch (Exception e) {
+                if (!running) return;
+                outcome = e instanceof AuthenticationFailedException ? "mailAuth" : "mailFailed";
+                accepted = notifySignal(detail);
+                if (accepted) outcome += "Fallback";
+            }
+        } else {
+            accepted = notifySignal(detail);
+            if (!accepted) outcome = "phoneFailed";
+        }
+        if (!running) return;
+        SharedPreferences.Editor editor = state.edit().putString("delivery", outcome);
+        if (accepted) {
+            gate.delivered(reading);
+            editor.putLong("lastDelivery", reading.end).putLong("lastSignal", reading.end)
+                .putString("lastPoints", Double.toString(reading.points))
+                .putInt("lastStreak", reading.streak);
+        }
+        editor.apply();
+    }
+
+    private boolean notifySignal(String detail) {
+        if (!running || !notificationsEnabled(this)) return false;
         Notification notice = new NotificationCompat.Builder(this, SIGNAL)
             .setSmallIcon(R.drawable.ic_market_alert).setContentTitle("NAS100 快速上涨")
             .setContentText(detail).setStyle(new NotificationCompat.BigTextStyle().bigText(detail))
@@ -194,11 +255,9 @@ public final class MarketAlertService extends Service {
             .setAutoCancel(true).setContentIntent(openIntent()).build();
         try {
             getSystemService(NotificationManager.class).notify(SIGNAL_ID, notice);
-            prefs(this).edit().putLong("lastSignal", reading.end)
-                .putString("lastPoints", Double.toString(reading.points))
-                .putInt("lastStreak", reading.streak).apply();
-        } catch (SecurityException ignored) {
-            finish("notifications");
+            return true;
+        } catch (RuntimeException ignored) {
+            return false;
         }
     }
 

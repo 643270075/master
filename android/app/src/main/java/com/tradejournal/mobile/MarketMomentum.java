@@ -7,7 +7,8 @@ import java.util.Map;
 final class MarketMomentum {
     static final long MINUTE = 60_000L;
     static final int WINDOW = 15;
-    static final int DEFAULT_POINTS = 100;
+    static final int DEFAULT_MINUTES = 3;
+    static final int DEFAULT_POINTS = 20;
     static final int DEFAULT_STREAK = 3;
 
     static final class Bar {
@@ -39,12 +40,15 @@ final class MarketMomentum {
         }
     }
 
-    static Reading read(List<Bar> bars, long end) {
-        long start = end - WINDOW * MINUTE;
+    static Reading read(List<Bar> bars, long end, int minutes) {
+        if (minutes < 2 || minutes > WINDOW || end % MINUTE != 0) return null;
+        long start = end - minutes * MINUTE;
         Map<Long, Bar> indexed = new HashMap<>();
         for (Bar bar : bars) {
-            if (bar.time < start || bar.time >= end || bar.time % MINUTE != 0 || !bar.valid()) continue;
-            Bar previous = indexed.put(bar.time, bar);
+            if (bar.time < start || bar.time >= end || !bar.valid()) continue;
+            // CFD candle timestamps can include seconds. Keep only completed minute buckets.
+            long minute = bar.time - bar.time % MINUTE;
+            Bar previous = indexed.put(minute, bar);
             if (previous != null && (previous.open != bar.open || previous.close != bar.close)) return null;
         }
         int streak = 0;
@@ -56,16 +60,19 @@ final class MarketMomentum {
         return new Reading(end, indexed.get(end - MINUTE).close - indexed.get(start).open, streak);
     }
 
-    static boolean validSettings(int points, int streak) {
-        return points >= 1 && points <= 10_000 && streak >= 2 && streak <= WINDOW;
+    static boolean validSettings(int points, int streak, int minutes) {
+        return points >= 1 && points <= 10_000 && streak >= 2 && streak <= minutes
+            && (minutes == 3 || minutes == 5 || minutes == 15);
     }
 
     static final class Gate {
+        private final long cooldown;
         private long lastEnd;
         private long lastSignal;
         private boolean inWave;
 
-        Gate(long lastSignal) {
+        Gate(long lastSignal, int minutes) {
+            this.cooldown = minutes * MINUTE;
             this.lastSignal = lastSignal;
             this.lastEnd = lastSignal;
             this.inWave = lastSignal > 0;
@@ -73,16 +80,20 @@ final class MarketMomentum {
 
         boolean shouldNotify(Reading reading, int points, int streak) {
             if (reading.end <= lastEnd) return false;
-            if (reading.end - lastEnd > WINDOW * MINUTE) inWave = false;
+            if (reading.end - lastEnd > cooldown) inWave = false;
             lastEnd = reading.end;
             if (reading.streak < streak || reading.points < points) {
                 inWave = false;
                 return false;
             }
-            if (inWave || reading.end - lastSignal < WINDOW * MINUTE) return false;
+            if (inWave || (lastSignal > 0 && reading.end - lastSignal < cooldown)) return false;
+            return true;
+        }
+
+        // Only suppress the next signal after delivery has actually been accepted.
+        void delivered(Reading reading) {
             inWave = true;
             lastSignal = reading.end;
-            return true;
         }
     }
 }
